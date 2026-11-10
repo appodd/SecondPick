@@ -75,6 +75,48 @@ def test_real_local_chromium_uses_sandbox_without_platform_requests():
     asyncio.run(run())
 
 
+def test_real_chromium_context_safety_observes_mock_responses_and_blocks_followups():
+    from shopping_agent.goofish_safety import CollectionSafety
+
+    async def run():
+        detected = asyncio.Event()
+        safety = CollectionSafety(lambda _: detected.set())
+        admitted, aborted = [], []
+        async with protected_playwright(async_playwright, monitor_cookies({"cookies": [cookie()]}), safety=safety)() as p:
+            browser = await p.chromium.launch()
+            try:
+                context = await browser.new_context()
+
+                async def synthetic_transport(route):
+                    # Fulfil every admitted request locally. Nothing reaches
+                    # Goofish, DNS, or any external transport, even on failure.
+                    async def fulfill():
+                        admitted.append(route.request.url)
+                        await route.fulfill(status=200, content_type="application/json",
+                            headers={"Access-Control-Allow-Origin": "*"},
+                            body='{"ret":["FAIL_SYS_USER_VALIDATE::synthetic"]}')
+                    async def abort():
+                        aborted.append(route.request.url)
+                        await route.abort()
+                    await safety.route(SimpleNamespace(request=route.request, continue_=fulfill, abort=abort))
+
+                await context.route("**/*", synthetic_transport)
+                page = await context.new_page()
+                # Initial about:blank page has no external resources.
+                api = "https://h5api.m.goofish.com/h5/mtop.idle.web.user.page.head/1.0/"
+                await page.evaluate("url => fetch(url).catch(() => null)", api)
+                await asyncio.wait_for(detected.wait(), timeout=5)
+                await page.evaluate("url => fetch(url).catch(() => null)", api)
+                assert admitted == [api] and aborted == [api]
+                assert safety.event["request_kind"] == "seller_home"
+                assert safety.event["http_status"] == 200 and safety.event["request_sequence"] == 1
+                await context.close()
+            finally:
+                await safety.close()
+                await browser.close()
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("kwargs", [{"proxy": {"server": "http://unapproved.test"}}, {"channel": "unknown"}])
 def test_unapproved_proxy_or_channel_is_rejected_before_browser_launch(kwargs):
     class Native:

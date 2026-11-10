@@ -200,6 +200,7 @@ class GoofishEngine:
         error = None
         guard_state = None
         collection_stats = None
+        auth_invalidation_failed = False
         totals = {name: dict(imported=0, duplicates=0, invalid=0, out_of_scope=0,
                             run_id=None, bytes_read=0, has_more=False, pending_tail=False)
                   for name in ("products", "cards", "prices")}
@@ -225,7 +226,8 @@ class GoofishEngine:
                     **({"worker_status": dict(worker_status)} if worker_status else {}),
                     **({"sync_failed_streams": sorted(failed_streams)} if failed_streams else {}),
                     **({"failure_guard": guard_state} if guard_state is not None else {}),
-                    **({"collection": collection_stats} if collection_stats is not None else {})}
+                    **({"collection": collection_stats} if collection_stats is not None else {}),
+                    **({"auth_invalidation_failed": True} if auth_invalidation_failed else {})}
 
         def sync():
             nonlocal pool_count, worker_status, retention, last_progress, retention_warned
@@ -325,6 +327,13 @@ class GoofishEngine:
                 break
             if not more or time.monotonic() >= deadline:
                 break
+        # A worker may have latched verification before a timeout, teardown or
+        # outcome-file failure. Auxiliary failures must not replace that reason.
+        observed = read_worker_status(directory, round_id) or worker_status or {}
+        if observed.get("error_code") == "verification_required" or (
+            error not in {"login_required", "verification_required"} and observed.get("error_code") == "login_required"
+        ):
+            error = observed["error_code"]
         if error:
             diagnostics.emit("finished", error, **counts())
         if result()["sync_pending"]:
@@ -335,6 +344,6 @@ class GoofishEngine:
                 with connect(self.config.database_path, timeout=.25) as conn:
                     conn.execute("UPDATE browser_auth SET state='invalid' WHERE id=1")
             except sqlite3.Error:
-                error = "engine_sync_failed"
+                auth_invalidation_failed = True
                 diagnostics.emit("finished", "engine_sync_failed", **counts())
         return result()

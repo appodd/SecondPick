@@ -44,6 +44,50 @@ def rows(path):
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
 
+def test_global_stop_cancels_active_and_queued_sellers_preserving_saved_evidence(upstream, tmp_path):
+    from shopping_agent.goofish_safety import CollectionSafety, CollectionStopped
+
+    async def run():
+        path = tmp_path / "stopped.jsonl"
+        safety = CollectionSafety()
+        started, cleanup, calls = asyncio.Event(), [], []
+
+        async def loader(key):
+            calls.append(key)
+            if key == "complete":
+                return {"卖家昵称": "saved seller"}
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                # Even cleanup code cannot send another platform request.
+                with pytest.raises(CollectionStopped):
+                    safety.check()
+                cleanup.append(key)
+                raise RuntimeError("auxiliary cancellation failure")
+
+        cls = collection_dispatcher(upstream[0], EvidenceJournal(path), collect_seller_profiles=True,
+            on_error=lambda _: None, safety=safety)
+        dispatcher = cls(concurrency=1, skip_ai_analysis=True, seller_loader=loader,
+            ai_analyzer=None, image_downloader=None, notifier=None, saver=None)
+        dispatcher.submit(job(upstream, 1, "complete"))
+        await dispatcher.join()
+        completed_rows = rows(path)
+        assert len(completed_rows) == 2
+        dispatcher.submit(job(upstream, 2, "active"))
+        dispatcher.submit(job(upstream, 3, "queued"))
+        await started.wait()
+        safety.latch("verification_required")
+        await asyncio.wait_for(dispatcher.join(), timeout=2)
+        assert calls == ["complete", "active"] and cleanup == ["active"]
+        assert safety.error_code == "verification_required"
+        assert rows(path)[:2] == completed_rows and len(rows(path)) == 4
+        with pytest.raises(CollectionStopped):
+            dispatcher.submit(job(upstream, 4, "after-stop"))
+        assert len(rows(path)) == 4
+    asyncio.run(run())
+
+
 def test_public_seller_id_survives_without_visiting_profile(upstream,tmp_path):
     path=tmp_path/'seller-id.jsonl'
     calls=[]

@@ -238,6 +238,122 @@ def test_ordinary_detail_timeout_keeps_collecting_without_false_verification(eng
     assert (directory / "next-page-visited").exists()
 
 
+@pytest.mark.parametrize("api", ["mtop.idle.web.user.page.head", "mtop.idle.web.xyh.item.list", "mtop.idle.web.trade.rate.list"])
+def test_seller_verification_stops_standalone_worker_and_detail_loop(engine, api):
+    value, monitor = engine
+    monitor["collect_seller_profiles"] = True
+    source = value.config.monitor_engine.root / "src/scraper.py"
+    # All browser events are synthetic; no browser or network is started.
+    fake_browser = '''
+class FakeContext:
+    def __init__(self): self.events = {}
+    async def route(self, pattern, callback): self.gate = callback
+    def on(self, name, callback): self.events[name] = callback
+    async def request(self, api):
+        request = SimpleNamespace(url="https://h5api.m.goofish.com/h5/" + api + "/1.0/", post_data=None)
+        # A request needs identity hashing, like native Playwright Request.
+        class Request:
+            url, post_data = request.url, request.post_data
+        class Route:
+            def __init__(self): self.request, self.allowed = Request(), False
+            async def continue_(self):
+                self.allowed = True
+                with Path("requests-started").open("a") as stream: stream.write(api + "\\n")
+            async def abort(self): Path("request-blocked").write_text("blocked")
+        route = Route()
+        await self.gate(route)
+        if route.allowed:
+            async def data(): return {"ret": ["FAIL_SYS_USER_VALIDATE::private text"]}
+            self.events["response"](SimpleNamespace(request=route.request, url=route.request.url, status=200, json=data))
+class FakeBrowser:
+    async def new_context(self, **kwargs): return FakeContext()
+class FakeChromium:
+    async def launch(self, **kwargs): return FakeBrowser()
+class Manager:
+    async def __aenter__(self): return SimpleNamespace(chromium=FakeChromium())
+    async def __aexit__(self, *args): pass
+def async_playwright(): return Manager()
+'''
+    code = source.read_text(encoding="utf-8").replace("def async_playwright(): return trap()", fake_browser)
+    code = code.replace("    cache = SellerProfileCache()", '''    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch()
+        context = await browser.new_context()
+    cache = SellerProfileCache()''')
+    code = code.replace("        await asyncio.sleep(.01)", f'''        await context.request({api!r})
+        try:
+            await asyncio.sleep(10)
+        finally:
+            await context.request("mtop.idle.web.xyh.item.list")
+            raise RuntimeError("seller cleanup error must not replace verification")''')
+    code = code.replace("            except PlaywrightTimeoutError:", "                await asyncio.sleep(.05)\n            except PlaywrightTimeoutError:")
+    source.write_text(code, encoding="utf-8")
+    result = value.run(monitor, threading.Event())
+    assert result["error_code"] == "verification_required" and result["imported"] == 1
+    assert result["failure_guard"]["consecutive_failures"] == 1
+    directory = next(value.config.monitor_engine.work_dir.glob("*/monitor-1"))
+    assert (directory / "detail-visits").read_text().splitlines() == ["100"]
+    assert (directory / "requests-started").read_text().splitlines() == [api]
+    assert (directory / "request-blocked").exists() and not (directory / "next-page-visited").exists()
+    event = json.loads(next((directory / "logs").glob("safety-stop-*.json")).read_text())
+    assert event["business_code"] == "FAIL_SYS_USER_VALIDATE" and event["http_status"] == 200
+    assert event["request_sequence"] == 1 and event["request_kind"].startswith("seller_")
+    assert "private text" not in json.dumps(event)
+
+
+def test_verification_survives_auth_database_error(engine, monkeypatch):
+    import shopping_agent.monitor_engine as module
+    import sqlite3
+    value, monitor = engine
+    monitor["keyword"] = "risk-detail"
+    load = module.load_monitor_login
+    monkeypatch.setattr(module, "load_monitor_login", lambda config: (*load(config)[:2], True))
+
+    def unavailable(*args, **kwargs):
+        raise sqlite3.OperationalError("synthetic auth write failure")
+
+    monkeypatch.setattr(module, "connect", unavailable)
+    result = value.run(monitor, threading.Event())
+    assert result["error_code"] == "verification_required"
+    assert result["auth_invalidation_failed"] is True and result["imported"] == 1
+
+
+@pytest.mark.parametrize("cleanup", ["guard_write", "join"])
+def test_verification_survives_worker_auxiliary_failures_with_saved_data(engine, cleanup):
+    value, monitor = engine
+    monitor["keyword"] = "risk-detail"
+    source = value.config.monitor_engine.root / "src/scraper.py"
+    code = source.read_text(encoding="utf-8")
+    if cleanup == "guard_write":
+        code += '''
+from goofish_failure_guard import FailureGuard
+def failed_save(*args): raise OSError("synthetic guard persistence failure")
+FailureGuard._save = failed_save
+'''
+    else:
+        code = code.replace("await dispatcher.join()", 'raise RuntimeError("synthetic upstream join failure")')
+    source.write_text(code, encoding="utf-8")
+    result = value.run(monitor, threading.Event())
+    assert result["error_code"] == "verification_required" and result["imported"] == 1
+    assert result["collection"]["raw_saved"] == 1
+    assert build_candidate_index(value.config, task_id=monitor["task_id"])["deduplicated_count"] == 3
+
+
+@pytest.mark.parametrize("auxiliary", ["engine_timeout", "engine_sync_failed"])
+def test_latched_worker_status_survives_parent_process_failure(engine, monkeypatch, auxiliary):
+    import shopping_agent.monitor_engine as module
+    from shopping_agent.goofish_status import WorkerStatus
+    value, monitor = engine
+
+    def fail(*args, cwd, **kwargs):
+        status = WorkerStatus(cwd)
+        status.round_id = json.loads((cwd / "job.json").read_text())["round_id"]
+        status.update("collecting", "verification_required")
+        raise EngineError(auxiliary)
+
+    monkeypatch.setattr(module, "run_process", fail)
+    assert value.run(monitor, threading.Event())["error_code"] == "verification_required"
+
+
 def test_changed_upstream_detail_contract_fails_before_collection(engine):
     value, monitor = engine
     source = value.config.monitor_engine.root / "src/scraper.py"

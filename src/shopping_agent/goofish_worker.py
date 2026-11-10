@@ -18,6 +18,7 @@ if __package__:
     from .goofish_status import WorkerStatus
     from .goofish_control_flow import CompatibilityError, repair_detail_control_flow
     from .goofish_browser import CredentialError, monitor_cookies, protected_playwright, MAX_CREDENTIAL_BYTES
+    from .goofish_safety import CollectionSafety, CONTROL_ERRORS
 else:
     from image_capture_audit import ImageCaptureAudit
     from goofish_evidence import DetailEvidenceTap, retain_search_images
@@ -26,6 +27,7 @@ else:
     from goofish_status import WorkerStatus
     from goofish_control_flow import CompatibilityError, repair_detail_control_flow
     from goofish_browser import CredentialError, monitor_cookies, protected_playwright, MAX_CREDENTIAL_BYTES
+    from goofish_safety import CollectionSafety, CONTROL_ERRORS
 
 
 async def collect(root, directory, *, status=None):
@@ -55,16 +57,28 @@ async def collect(root, directory, *, status=None):
     outcome = {"error_code": None}
     failure_recorded = False
 
-    def control_failure(code):
+    def safety_stopped(event):
+        outcome["error_code"] = event["error_code"]
+        outcome["safety_stop"] = {"round_id": job["round_id"], **event}
+        try:
+            logs = directory / "logs"
+            logs.mkdir(exist_ok=True)
+            with (logs / f"safety-stop-{job['round_id']}-{event['error_code']}.json").open("x", encoding="utf-8") as stream:
+                json.dump(outcome["safety_stop"], stream)
+            print(json.dumps(outcome["safety_stop"]), flush=True)
+        finally:
+            status.update("collecting", event["error_code"])
+
+    safety = CollectionSafety(on_stop=safety_stopped)
+
+    def control_failure(code, *, business_code=None):
         # Latch before finally/dispatcher cleanup, so cleanup errors cannot
         # turn a detected login/verification failure into an apparent success.
-        if outcome["error_code"] not in {"login_required", "verification_required"}:
-            outcome["error_code"] = code
-        status.update("collecting", outcome["error_code"])
+        safety.latch(code, safety.latest("detail"), business_code)
 
     repair_detail_control_flow(scraper, on_control_failure=control_failure)
     scraper.async_playwright = protected_playwright(scraper.async_playwright, credentials,
-        browser_channel=job.get('browser_channel'))
+        browser_channel=job.get('browser_channel'), safety=safety)
 
     class ObservedGuard(FailureGuard):
         def record_failure(self, task_key, reason, **kwargs):
@@ -117,7 +131,7 @@ async def collect(root, directory, *, status=None):
         cards_journal=EvidenceJournal(directory / "cards.jsonl",image_audit=image_audit))
     dispatcher = collection_dispatcher(scraper.ItemAnalysisDispatcher, EvidenceJournal(output,image_audit=image_audit),
         collect_seller_profiles=job.get("collect_seller_profiles") is True, on_error=pipeline_error, stats=stats,
-        detail_evidence=detail_evidence)
+        detail_evidence=detail_evidence, safety=safety)
 
     async def no_notification(*args, **kwargs):
         pass
@@ -148,20 +162,41 @@ async def collect(root, directory, *, status=None):
         "analyze_images": False,
     }
     try:
-        await scraper.scrape_xianyu(task, debug_limit=job["max_items"])
+        scraping = asyncio.create_task(scraper.scrape_xianyu(task, debug_limit=job["max_items"]))
+        safety.owner = scraping
+        await scraping
+    except asyncio.CancelledError:
+        if safety.error_code not in CONTROL_ERRORS:
+            raise
     except Exception:
         if outcome["error_code"] not in {"login_required", "verification_required"}:
             raise
         # A close/join error must not erase the already detected control failure.
-    if outcome["error_code"] in {"login_required", "verification_required"} and not failure_recorded:
-        guard.record_failure(job["source_task"], outcome["error_code"], cookie_path=job["state_file"])
-    state = guard._load().get("tasks", {}).get(job["source_task"], {})
+    finally:
+        for instance in dispatcher.instances:
+            instance.cancel_pending()
+        await asyncio.gather(*(instance.join() for instance in dispatcher.instances), return_exceptions=True)
+        await safety.close()
+    if safety.error_code:
+        outcome["error_code"] = safety.error_code
+    state = {}
+    try:
+        if outcome["error_code"] in CONTROL_ERRORS and not failure_recorded:
+            guard.record_failure(job["source_task"], outcome["error_code"], cookie_path=job["state_file"])
+        state = guard._load().get("tasks", {}).get(job["source_task"], {})
+    except Exception:
+        if outcome["error_code"] not in CONTROL_ERRORS:
+            raise
     outcome["failure_guard"] = {
         "consecutive_failures": state.get("consecutive_failures", 0),
         "paused_until": state.get("paused_until"),
     }
     outcome["collection"] = stats
-    status.update("completed", outcome["error_code"])
+    try:
+        status.update("completed", outcome["error_code"])
+    except Exception:
+        if outcome["error_code"] not in CONTROL_ERRORS:
+            raise
     return outcome
 
 
@@ -184,7 +219,10 @@ def main():
         if status.error_code in {"login_required", "verification_required"}:
             outcome = {"error_code": status.error_code}
         # Never export raw engine exceptions, URLs, cookies or local paths.
-    status.update(status.phase, outcome["error_code"])
+    try:
+        status.update(status.phase, outcome["error_code"])
+    except OSError:
+        pass  # Publish the primary outcome even if auxiliary status fails.
     pending = directory / "outcome.tmp"
     pending.write_text(json.dumps(outcome), encoding="utf-8")
     pending.replace(directory / "outcome.json")

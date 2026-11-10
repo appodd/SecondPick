@@ -64,7 +64,7 @@ def monitor_cookies(state):
     return dict(cookies=cookies, origins=[])
 
 
-def protected_playwright(factory, state, *, browser_channel=None):
+def protected_playwright(factory, state, *, browser_channel=None, safety=None):
     """Keep native navigation while enforcing launch/context protection."""
     class Browser:
         def __init__(self, native):
@@ -74,10 +74,15 @@ def protected_playwright(factory, state, *, browser_channel=None):
             return getattr(self.native, name)
 
         async def new_context(self, **kwargs):
+            if safety:
+                safety.check()
             allowed = {key: kwargs[key] for key in ("user_agent", "viewport", "device_scale_factor", "is_mobile",
                 "has_touch", "locale", "timezone_id", "color_scheme") if key in kwargs}
-            return await self.native.new_context(**allowed, storage_state=copy.deepcopy(state),
+            context = await self.native.new_context(**allowed, storage_state=copy.deepcopy(state),
                 permissions=[], ignore_https_errors=False, accept_downloads=False, service_workers="block")
+            if safety:
+                await safety.install(context)
+            return context
 
     class BrowserType:
         def __init__(self, native):

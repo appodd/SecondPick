@@ -92,7 +92,7 @@ def price_recorder(original, journal, round_id, on_error, *, cards_journal=None)
 
 
 def collection_dispatcher(base, journal, *, collect_seller_profiles=False, on_error,
-                          profile_timeout=30, stats=None, detail_evidence=None):
+                          profile_timeout=30, stats=None, detail_evidence=None, safety=None):
     """Keep upstream semaphore, job copies and seller merging/cache callback.
 
     Raw evidence is durable before asynchronous enrichment starts. No analysis,
@@ -103,10 +103,14 @@ def collection_dispatcher(base, journal, *, collect_seller_profiles=False, on_er
         stats.setdefault(key, 0)
 
     class CollectionDispatcher(base):
+        instances = []
+
         def __init__(self, **kwargs):
             loader = kwargs["seller_loader"]
 
             async def seller_loader(key):
+                if safety:
+                    safety.check()
                 if not collect_seller_profiles:
                     return {}
                 try:
@@ -115,11 +119,15 @@ def collection_dispatcher(base, journal, *, collect_seller_profiles=False, on_er
                         raise ValueError("Invalid seller profile")
                     return result
                 except Exception:
+                    if safety:
+                        safety.check()  # Upstream cleanup may replace CancelledError.
                     self.profile_failures += 1
                     stats["seller_profile_failures"] += 1
                     raise
 
             async def save_enriched(record, keyword):
+                if safety:
+                    safety.check()
                 try:
                     journal.append(record, "seller_enriched")
                 except Exception:
@@ -132,8 +140,22 @@ def collection_dispatcher(base, journal, *, collect_seller_profiles=False, on_er
             self.raw_saved_count = 0
             kwargs.update(seller_loader=seller_loader, saver=save_enriched)
             super().__init__(**kwargs)
+            self.instances.append(self)
+            if safety:
+                safety.subscribe(self.cancel_pending)
+
+        def cancel_pending(self):
+            for task in tuple(self._tasks):
+                task.cancel()
+
+        async def _process_job(self, job):
+            if safety:
+                safety.check()  # Includes jobs released from the semaphore queue.
+            await super()._process_job(job)
 
         def submit(self, job):
+            if safety:
+                safety.check()
             job = copy.deepcopy(job)
             if detail_evidence is not None:
                 detail_evidence.enrich(job.final_record)
@@ -166,6 +188,8 @@ def collection_dispatcher(base, journal, *, collect_seller_profiles=False, on_er
 
         async def _load_seller_info(self, job):
             result = await super()._load_seller_info(job)
+            if safety:
+                safety.check()
             seller_id = str(job.seller_id or '')
             if seller_id.isascii() and seller_id.isdigit() and len(seller_id)<=50:
                 result['卖家ID'] = seller_id
@@ -178,6 +202,10 @@ def collection_dispatcher(base, journal, *, collect_seller_profiles=False, on_er
             # Upstream drops completed tasks from _tasks. The done observer
             # retrieves errors even if a task finished before join was called.
             while self._tasks:
-                await asyncio.gather(*tuple(self._tasks), return_exceptions=True)
+                pending = tuple(self._tasks)
+                await asyncio.gather(*pending, return_exceptions=True)
+                # gather() can complete synchronously for already-done tasks;
+                # do not starve their scheduled discard callbacks in this loop.
+                self._tasks.difference_update(task for task in pending if task.done())
 
     return CollectionDispatcher

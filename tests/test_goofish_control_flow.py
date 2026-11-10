@@ -123,6 +123,22 @@ def test_unknown_contract_is_rejected_without_changing_function():
     module.scrape_xianyu = original
 
 
+@pytest.mark.parametrize("ret", ["OTHER_FAIL_SYS_USER_VALIDATE", "FAIL_SYS_ERROR::mentions FAIL_SYS_USER_VALIDATE", "FAIL_SYS_SESSION_EXPIRED"])
+def test_detail_verification_requires_exact_business_code(ret):
+    module, calls, closed, _ = fixture("normal")
+    make_page = module.make_page
+    def page(number):
+        value = make_page(number)
+        async def response():
+            return {"ret": [ret]}
+        value.json = response
+        return value
+    module.make_page = page
+    repair_detail_control_flow(module)
+    asyncio.run(module.scrape_xianyu({}))
+    assert calls == closed == module.saved == list(range(6))
+
+
 def test_detected_control_reason_is_published_before_a_cleanup_error():
     module, calls, _, _ = fixture("api")
     events = []
@@ -136,16 +152,21 @@ def test_detected_control_reason_is_published_before_a_cleanup_error():
             page.close = close
         return page
     module.make_page = make_failing_page
-    repair_detail_control_flow(module, on_control_failure=events.append)
+    metadata = []
+    def report(code, **fields):
+        events.append(code)
+        metadata.append(fields)
+    repair_detail_control_flow(module, on_control_failure=report)
     with pytest.raises(RuntimeError, match="synthetic close failure"):
         asyncio.run(module.scrape_xianyu({}))
     assert events == ["verification_required", "cleanup"]
+    assert metadata == [{"business_code": "FAIL_SYS_USER_VALIDATE"}]
     assert calls == [0, 1] and module.saved == [0]
 
 
 def test_reporting_failure_cannot_turn_verification_into_a_continuable_item_error():
     module, calls, closed, _ = fixture("api")
-    def broken_report(code):
+    def broken_report(code, **metadata):
         raise OSError("synthetic full diagnostics storage")
     repair_detail_control_flow(module, on_control_failure=broken_report)
     with pytest.raises(RiskControlError):

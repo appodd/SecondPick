@@ -7,6 +7,11 @@ import copy
 import inspect
 import textwrap
 
+if __package__:
+    from .goofish_safety import is_verification_response
+else:
+    from goofish_safety import is_verification_response
+
 
 class CompatibilityError(RuntimeError):
     pass
@@ -51,7 +56,8 @@ def repair_detail_control_flow(scraper, *, on_control_failure=None):
 
         # Detection already happened: do not sleep up to 60 seconds before
         # reporting it, or let the generic handler continue to the next item.
-        validation[0].body = ast.parse('_shopping_monitor_control_failure("verification_required")\nraise RiskControlError("FAIL_SYS_USER_VALIDATE")').body
+        validation[0].test = ast.parse('_shopping_monitor_is_verification(detail_json)', mode='eval').body
+        validation[0].body = ast.parse('_shopping_monitor_control_failure("verification_required", business_code="FAIL_SYS_USER_VALIDATE")\nraise RiskControlError("FAIL_SYS_USER_VALIDATE")').body
         detail.handlers.insert(0, ast.parse("try:\n pass\nexcept (RiskControlError, LoginRequiredError):\n raise").body[0].handlers[0])
         checks = ast.parse('''
 if _is_login_url(detail_page.url):
@@ -79,11 +85,12 @@ if await detail_page.locator("div.baxia-dialog-mask").is_visible() or await deta
         raise CompatibilityError("Unsupported monitor detail contract") from None
     except CompatibilityError:
         raise CompatibilityError("Unsupported monitor detail contract") from None
-    def publish(code):
+    def publish(code, **metadata):
         try:
             if on_control_failure:
-                on_control_failure(code)
+                on_control_failure(code, **metadata)
         except Exception:
             pass  # Reporting cannot swallow the control exception that follows.
     scraper._shopping_monitor_control_failure = publish
+    scraper._shopping_monitor_is_verification = is_verification_response
     exec(code, scraper.__dict__)
