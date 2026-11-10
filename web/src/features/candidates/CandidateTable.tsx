@@ -1,3 +1,4 @@
+import { t, useLocale } from "../../i18n";
 import type { CandidatePage } from "../../api/types";
 import { useComparisonSelection } from "../comparison/useComparisonSelection";
 import { EvidenceStatus } from "../inspector/EvidenceStatus";
@@ -23,6 +24,7 @@ export function CandidateTable({
   selectedListingId,
   taskId,
 }: CandidateTableProps) {
+  useLocale();
   const {
     condition,
     conditions,
@@ -47,43 +49,43 @@ export function CandidateTable({
   const comparison = useComparisonSelection(taskId);
 
   return (
-    <section className="candidate-table-view" aria-label="候选列表">
+    <section className="candidate-table-view" aria-label={t("候选列表")}>
       <div className="candidate-table-toolbar">
         <label className="candidate-filter-control candidate-filter-control--wide">
-          <span>筛选当前已加载候选</span>
+          <span>{t("筛选当前已加载候选")}</span>
           <input
-            aria-label="筛选候选"
+            aria-label={t("筛选候选")}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="标题、地点、成色或卖家"
+            placeholder={t("标题、地点、成色或卖家")}
             type="search"
             value={query}
           />
         </label>
-        <div className="candidate-counts" aria-label="候选计数">
-          <span>已返回 {candidatePage.returned_count} 条</span>
-          <span>去重候选 {candidatePage.deduplicated_count} 条</span>
+        <div className="candidate-counts" aria-label={t("候选计数")}>
+          <span>{t("已返回")}{" "}{candidatePage.returned_count} {" "}{t("条")}</span>
+          <span>{t("去重候选")}{" "}{candidatePage.deduplicated_count} {" "}{t("条")}</span>
         </div>
       </div>
 
-      <div className="candidate-filter-grid" aria-label="候选筛选和排序">
+      <div className="candidate-filter-grid" aria-label={t("候选筛选和排序")}>
         <label className="candidate-filter-control candidate-filter-control--wide">
-          <span>标题或 listing ID</span>
+          <span>{t("标题或 listing ID")}</span>
           <input
-            aria-label="搜索标题或 listing ID"
+            aria-label={t("搜索标题或 listing ID")}
             onChange={(event) => setListingQuery(event.target.value)}
-            placeholder="输入标题或 listing ID"
+            placeholder={t("输入标题或 listing ID")}
             type="search"
             value={listingQuery}
           />
         </label>
         <label className="candidate-filter-control">
-          <span>地区</span>
+          <span>{t("地区")}</span>
           <select
-            aria-label="地区"
+            aria-label={t("地区")}
             onChange={(event) => setLocation(event.target.value)}
             value={location}
           >
-            <option value="">全部地区</option>
+            <option value="">{t("全部地区")}</option>
             {locations.map((value) => (
               <option key={value} value={value}>
                 {value}
@@ -92,13 +94,13 @@ export function CandidateTable({
           </select>
         </label>
         <label className="candidate-filter-control">
-          <span>成色</span>
+          <span>{t("成色")}</span>
           <select
-            aria-label="成色"
+            aria-label={t("成色")}
             onChange={(event) => setCondition(event.target.value)}
             value={condition}
           >
-            <option value="">全部成色</option>
+            <option value="">{t("全部成色")}</option>
             {conditions.map((value) => (
               <option key={value} value={value}>
                 {value}
@@ -107,22 +109,22 @@ export function CandidateTable({
           </select>
         </label>
         <label className="candidate-filter-control">
-          <span>证据状态</span>
+          <span>{t("证据状态")}</span>
           <select
-            aria-label="证据状态"
+            aria-label={t("证据状态")}
             onChange={(event) => setEvidenceStatus(event.target.value)}
             value={evidenceStatus}
           >
-            <option value="">全部状态</option>
-            <option value="captured">已保存</option>
-            <option value="blocked">访问被阻断</option>
-            <option value="not_captured">未采集</option>
+            <option value="">{t("全部状态")}</option>
+            <option value="captured">{t("已保存")}</option>
+            <option value="blocked">{t("访问被阻断")}</option>
+            <option value="not_captured">{t("未采集")}</option>
           </select>
         </label>
         <label className="candidate-filter-control">
-          <span>最低价格</span>
+          <span>{t("最低价格")}</span>
           <input
-            aria-label="最低价格"
+            aria-label={t("最低价格")}
             min="0"
             onChange={(event) => setMinimumPrice(event.target.value)}
             step="any"
@@ -131,9 +133,9 @@ export function CandidateTable({
           />
         </label>
         <label className="candidate-filter-control">
-          <span>最高价格</span>
+          <span>{t("最高价格")}</span>
           <input
-            aria-label="最高价格"
+            aria-label={t("最高价格")}
             min="0"
             onChange={(event) => setMaximumPrice(event.target.value)}
             step="any"
@@ -142,17 +144,17 @@ export function CandidateTable({
           />
         </label>
         <label className="candidate-filter-control">
-          <span>排序</span>
+          <span>{t("排序")}</span>
           <select
-            aria-label="排序"
+            aria-label={t("排序")}
             onChange={(event) => setSort(event.target.value as CandidateSort)}
             value={sort}
           >
-            <option value="default">默认顺序</option>
-            <option value="price_asc">价格从低到高</option>
-            <option value="price_desc">价格从高到低</option>
-            <option value="listing_id_asc">listing ID 从小到大</option>
-            <option value="listing_id_desc">listing ID 从大到小</option>
+            <option value="default">{t("默认顺序")}</option>
+            <option value="price_asc">{t("价格从低到高")}</option>
+            <option value="price_desc">{t("价格从高到低")}</option>
+            <option value="listing_id_asc">{t("listing ID 从小到大")}</option>
+            <option value="listing_id_desc">{t("listing ID 从大到小")}</option>
           </select>
         </label>
       </div>
@@ -167,13 +169,13 @@ export function CandidateTable({
         <table className="data-table">
           <thead>
             <tr>
-              <th scope="col">对比</th>
-              <th scope="col">标题</th>
-              <th scope="col">价格</th>
-              <th scope="col">地点</th>
-              <th scope="col">成色</th>
-              <th scope="col">详情状态</th>
-              <th scope="col">来源运行</th>
+              <th scope="col">{t("对比")}</th>
+              <th scope="col">{t("标题")}</th>
+              <th scope="col">{t("价格")}</th>
+              <th scope="col">{t("地点")}</th>
+              <th scope="col">{t("成色")}</th>
+              <th scope="col">{t("详情状态")}</th>
+              <th scope="col">{t("来源运行")}</th>
             </tr>
           </thead>
           <tbody>
@@ -188,7 +190,7 @@ export function CandidateTable({
               >
                 <td>
                   <input
-                    aria-label={`选择 ${candidate.title} 进行对比`}
+                    aria-label={t("选择 {0} 进行对比", [candidate.title])}
                     checked={comparison.selectedIds.includes(candidate.listing_id)}
                     onChange={() => comparison.toggle(candidate.listing_id)}
                     type="checkbox"
@@ -202,11 +204,11 @@ export function CandidateTable({
                   >
                     {candidate.title}
                   </button>
-                  <div className="muted">商品 #{candidate.listing_id}</div>
+                  <div className="muted">{t("商品 #")}{candidate.listing_id}</div>
                 </td>
-                <td>{candidate.price_text ?? "未记录"}</td>
-                <td>{candidate.location ?? "未记录"}</td>
-                <td>{candidate.search_condition ?? "未记录"}</td>
+                <td>{candidate.price_text ?? t("未记录")}</td>
+                <td>{candidate.location ?? t("未记录")}</td>
+                <td>{candidate.search_condition ?? t("未记录")}</td>
                 <td>
                   <EvidenceStatus status={candidate.detail_status} />
                 </td>
@@ -218,7 +220,7 @@ export function CandidateTable({
       </div>
 
       {filteredCandidates.length === 0 ? (
-        <p className="muted">当前已加载候选中没有匹配项。</p>
+        <p className="muted">{t("当前已加载候选中没有匹配项。")}</p>
       ) : null}
       {candidatePage.page.has_more && candidatePage.page.next_cursor && onLoadMore ? (
         <button
@@ -227,7 +229,7 @@ export function CandidateTable({
           onClick={() => onLoadMore(candidatePage.page.next_cursor as string)}
           type="button"
         >
-          {isLoadingMore ? "加载中..." : "加载更多"}
+          {isLoadingMore ? t("加载中...") : t("加载更多")}
         </button>
       ) : null}
     </section>

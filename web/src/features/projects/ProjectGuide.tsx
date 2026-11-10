@@ -1,3 +1,4 @@
+import { uiText, t, useLocale } from '../../i18n';
 import { useEffect, useState } from "react";
 import { type MonitorPage } from "../../api/monitorClient";
 import type { ProjectOverview } from "../../api/projectClient";
@@ -25,15 +26,16 @@ export function projectGuide(data: ProjectOverview, monitors?: MonitorPage, need
 }
 
 export function ProjectGuide({data,go}:{data:ProjectOverview;go:(view:string)=>void}) {
+  useLocale();
   const key=`secondpick:project-guide:${data.project.id}`;
   const initialOpen=()=>readProgress(key)==='open'||!data.total&&!data.report&&readProgress(key)!=='dismissed';
   const [preference,setPreference]=useState<{project:number;open:boolean}>(()=>({project:data.project.id,open:initialOpen()}));
   const open=preference.project===data.project.id ? preference.open : initialOpen();
   useEffect(()=>{if(open&&readProgress(key)===null)saveProgress(key,'open')},[open,key]);
   function toggle(value:boolean){setPreference({project:data.project.id,open:value});saveProgress(key,value?'open':'dismissed')}
-  if(!open)return <div className="sp-guide-entry"><button onClick={()=>toggle(true)} aria-expanded={false}>项目使用指南</button></div>;
-  return <aside className="sp-project-guide sp-project-journey" aria-label="项目使用指南">
-    <div className="sp-between"><strong>五个页面分别做什么？</strong><button onClick={()=>toggle(false)}>关闭指南</button></div>
-    <section className="sp-guide-pages"><nav aria-label="了解项目页面">{views.map(([view,title,Icon])=><button key={view} onClick={()=>go(view)}><Icon size={15}/><span><b>{title}</b><small>{pageDescriptions[view]}</small></span></button>)}</nav></section>
+  if(!open)return <div className="sp-guide-entry"><button onClick={()=>toggle(true)} aria-expanded={false}>{t("项目使用指南")}</button></div>;
+  return <aside className="sp-project-guide sp-project-journey" aria-label={t("项目使用指南")}>
+    <div className="sp-between"><strong>{t("五个页面分别做什么？")}</strong><button onClick={()=>toggle(false)}>{t("关闭指南")}</button></div>
+    <section className="sp-guide-pages"><nav aria-label={t("了解项目页面")}>{views.map(([view,title,Icon])=><button key={view} onClick={()=>go(view)}><Icon size={15}/><span><b>{uiText(title)}</b><small>{pageDescriptions[view]}</small></span></button>)}</nav></section>
   </aside>;
 }

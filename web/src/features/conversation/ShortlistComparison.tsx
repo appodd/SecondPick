@@ -1,3 +1,4 @@
+import { t, useLocale } from "../../i18n";
 import { useQuery } from "@tanstack/react-query";
 import { queries } from "../../api/queries";
 import type { CandidateSummary, ListingEvidence, MessageDto } from "../../api/types";
@@ -35,30 +36,32 @@ export function comparisonFacts(candidate: CandidateSummary | undefined, evidenc
 function ComparisonCard({ id, index, taskId, content, candidate, onSelectListing }: {
   id: number; index: number; taskId: number; content: string; candidate?: CandidateSummary; onSelectListing: (id: number) => void;
 }) {
+  useLocale();
   const evidence = useQuery(queries.listingEvidence(taskId, id));
   const source = evidence.data ?? candidate;
   const facts = comparisonFacts(candidate, evidence.data);
   const commentary = candidateCommentary(content, id);
   const detailState = source?.detail_status;
-  return <article className="comparison-card" aria-label={`候选 ${index + 1}，商品 ${id}`}>
-    <div className="comparison-card__top"><span>候选 {index + 1}</span><span className="comparison-card__state">{detailState === "captured" ? "已读取详情" : detailState === "blocked" ? "详情读取受阻" : source ? "仅有搜索信息" : "证据待读取"}</span></div>
-    <h3>{source?.title ?? `商品 #${id}`}</h3>
+  return <article className="comparison-card" aria-label={t("候选 {0}，商品 {1}", [index + 1, id])}>
+    <div className="comparison-card__top"><span>{t("候选")}{" "}{index + 1}</span><span className="comparison-card__state">{detailState === "captured" ? t("已读取详情") : detailState === "blocked" ? t("详情读取受阻") : source ? t("仅有搜索信息") : t("证据待读取")}</span></div>
+    <h3>{source?.title ?? t("商品 #{0}", [id])}</h3>
     <p className="comparison-card__price">{facts.price}<span>{facts.storage}</span></p>
-    <dl className="comparison-card__facts"><div><dt>所在地</dt><dd>{facts.location}</dd></div><div><dt>自提描述</dt><dd>{facts.pickup}</dd></div></dl>
-    <div className="comparison-card__reason"><h4>推荐理由</h4><p>{commentary.reason ?? "助手未单列这条的理由，可展开完整分析查看。"}</p></div>
-    <div className="comparison-card__checks"><h4>待核实</h4>{commentary.checks.length ? <ul>{commentary.checks.map((value, i) => <li key={i}>{value}</li>)}</ul> : <p>实际机况、卖家身份与交易安排仍需确认，详见完整分析。</p>}</div>
-    {evidence.isPending && <p className="muted">正在读取已保存的证据…</p>}
-    {evidence.error && <p role="alert" className="scoped-error">详情暂时无法加载，已显示已有信息。<button onClick={() => void evidence.refetch()}>重试</button></p>}
-    <button className="comparison-card__evidence" aria-label={`查看${source?.title ?? `商品 #${id}`}的证据`} onClick={() => onSelectListing(id)}>查看商品证据</button>
+    <dl className="comparison-card__facts"><div><dt>{t("所在地")}</dt><dd>{facts.location}</dd></div><div><dt>{t("自提描述")}</dt><dd>{facts.pickup}</dd></div></dl>
+    <div className="comparison-card__reason"><h4>{t("推荐理由")}</h4><p>{commentary.reason ?? t("助手未单列这条的理由，可展开完整分析查看。")}</p></div>
+    <div className="comparison-card__checks"><h4>{t("待核实")}</h4>{commentary.checks.length ? <ul>{commentary.checks.map((value, i) => <li key={i}>{value}</li>)}</ul> : <p>{t("实际机况、卖家身份与交易安排仍需确认，详见完整分析。")}</p>}</div>
+    {evidence.isPending && <p className="muted">{t("正在读取已保存的证据…")}</p>}
+    {evidence.error && <p role="alert" className="scoped-error">{t("详情暂时无法加载，已显示已有信息。")}<button onClick={() => void evidence.refetch()}>{t("重试")}</button></p>}
+    <button className="comparison-card__evidence" aria-label={t("查看{0}的证据", [source?.title ?? `商品 #${id}`])} onClick={() => onSelectListing(id)}>{t("查看商品证据")}</button>
   </article>;
 }
 
 export function ShortlistComparison({ message, candidates, onSelectListing }: {
   message: MessageDto; candidates: CandidateSummary[]; onSelectListing: (id: number) => void;
 }) {
-  return <section className="shortlist-comparison" aria-label="候选对比">
-    <div className="shortlist-comparison__heading"><h2>这轮候选对比</h2><span>{message.candidate_ids.length} 条候选</span></div>
-    <p className="shortlist-comparison__note">按助手列出的顺序展示。价格、参数与自提信息来自商品记录，卖家陈述尚未独立核实。</p>
+  useLocale();
+  return <section className="shortlist-comparison" aria-label={t("候选对比")}>
+    <div className="shortlist-comparison__heading"><h2>{t("这轮候选对比")}</h2><span>{message.candidate_ids.length} {" "}{t("条候选")}</span></div>
+    <p className="shortlist-comparison__note">{t("按助手列出的顺序展示。价格、参数与自提信息来自商品记录，卖家陈述尚未独立核实。")}</p>
     <div className="comparison-grid">{message.candidate_ids.map((id, index) => <ComparisonCard key={id} id={id} index={index} taskId={message.task_id} content={message.content}
       candidate={candidates.find(item => item.listing_id === id)} onSelectListing={onSelectListing} />)}</div>
   </section>;

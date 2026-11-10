@@ -1,3 +1,4 @@
+import { uiText, t, useLocale } from '../../i18n';
 import { CheckCircle2, CircleAlert, RefreshCw } from "lucide-react";
 
 import type { SetupStatus } from "../../api/types";
@@ -24,13 +25,14 @@ export function ConnectionSettings({
   onCheckEnvironment,
   onCheckCodex,
 }: ConnectionSettingsProps) {
+  useLocale();
   return (
     <div className="connection-settings">
       {sections.includes("environment") ? <div className="settings-subsection">
         <div className="settings-subsection__heading">
           <div>
-            <h3>本地环境</h3>
-            <p>检查配置与本地数据库，不启动浏览器。</p>
+            <h3>{t("本地环境")}</h3>
+            <p>{t("检查配置与本地数据库，不启动浏览器。")}</p>
           </div>
           {onCheckEnvironment ? (
             <button
@@ -40,7 +42,7 @@ export function ConnectionSettings({
               onClick={onCheckEnvironment}
             >
               <RefreshCw aria-hidden="true" size={15} />
-              {checkingEnvironment ? "检查中..." : "重新检查"}
+              {checkingEnvironment ? t("检查中...") : t("重新检查")}
             </button>
           ) : null}
         </div>
@@ -52,9 +54,9 @@ export function ConnectionSettings({
               ) : (
                 <CircleAlert aria-hidden="true" size={16} />
               )}
-              <span>{check.name}</span>
-              <strong>{check.ok ? "可用" : "需处理"}</strong>
-              <small>{check.detail}</small>
+              <span>{uiText(check.name)}</span>
+              <strong>{check.ok ? t("可用") : t("需处理")}</strong>
+              <small>{uiText(check.detail)}</small>
             </li>
           ))}
         </ul>
@@ -64,7 +66,7 @@ export function ConnectionSettings({
         <div className="settings-subsection__heading">
           <div>
             <h3>Codex</h3>
-            <p>研究请求发生时按需启动</p>
+            <p>{t("研究请求发生时按需启动")}</p>
           </div>
           {onCheckCodex ? (
             <button
@@ -74,7 +76,7 @@ export function ConnectionSettings({
               onClick={onCheckCodex}
             >
               <RefreshCw aria-hidden="true" size={15} />
-              {checkingCodex ? "检查中..." : "检查可用性"}
+              {checkingCodex ? t("检查中...") : t("检查可用性")}
             </button>
           ) : null}
         </div>
@@ -82,28 +84,28 @@ export function ConnectionSettings({
           <div>
             <dt>CLI</dt>
             <dd>
-              {statusText(setup.codex.cli_available, "已安装", "不可用")}
+              {statusText(setup.codex.cli_available, t("已安装"), t("不可用"))}
             </dd>
           </div>
           <div>
-            <dt>认证</dt>
+            <dt>{t("认证")}</dt>
             <dd>
-              {statusText(setup.codex.auth_available, "可用", "需要认证")}
+              {statusText(setup.codex.auth_available, t("可用"), t("需要认证"))}
             </dd>
           </div>
           <div>
-            <dt>运行状态</dt>
-            <dd>按需启动，当前未运行</dd>
+            <dt>{t("运行状态")}</dt>
+            <dd>{t("按需启动，当前未运行")}</dd>
           </div>
         </dl>
       </div> : null}
 
       {sections.includes("xianyu") ? <div className="settings-subsection">
-        <h3>闲鱼</h3>
+        <h3>{t("闲鱼")}</h3>
         <dl className="settings-facts">
           <div>
-            <dt>浏览器资料</dt>
-            <dd>{setup.xianyu.profile_present ? "已存在" : "未创建"}</dd>
+            <dt>{t("浏览器资料")}</dt>
+            <dd>{setup.xianyu.profile_present ? t("已存在") : t("未创建")}</dd>
           </div>
         </dl>
         <XianyuConnection />

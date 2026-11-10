@@ -18,6 +18,60 @@ async function readiness(page:Page,{empty=false,ai=false,completed=false}={}) {
 const steps=(page:Page)=>page.getByRole('navigation',{name:'使用引导步骤'});
 test.afterEach(async({page})=>page.unrouteAll({behavior:'wait'}));
 
+for (const locale of ['zh-CN', 'en'] as const) {
+  for (const capability of ['basic', 'ai'] as const) {
+    test(`setup flow matches actual steps: ${locale} / ${capability}`, async ({page}, info) => {
+      const patches = await readiness(page);
+      const writes: string[] = [];
+      page.on('request', request => { if (!['GET', 'HEAD'].includes(request.method())) writes.push(request.url()); });
+      await page.goto(`/onboarding?mode=review&step=0&capability=${capability}`);
+      await page.locator('.sp-language select').selectOption(locale);
+      await expect(page.locator('.sp-language')).not.toContainText('文 / EN');
+      await expect(page.locator('.sp-language svg')).toBeVisible();
+      const labels = locale === 'en'
+        ? ['App & Collection Environment', 'Xianyu Connection', ...(capability === 'ai' ? ['AI Driver'] : []), 'Readiness Check']
+        : ['基础与采集环境', '闲鱼连接', ...(capability === 'ai' ? ['AI 驱动'] : []), '就绪检查'];
+      await expect(page.locator('.ss-setup-flow-node')).toHaveText(labels);
+      await expect(page.locator('.ss-wizard-side nav button')).toHaveCount(labels.length);
+      for (let i = 0; i < labels.length; i++) await expect(page.locator('.ss-wizard-side nav button').nth(i)).toHaveText(`${i + 1}${labels[i]}`);
+      await expect(page.locator('.sp-eyebrow')).toHaveText(`${locale === 'en' ? 'STEP 01' : '第 01 步'} / ${labels[0]}`);
+      await expect(page.locator(`input[name="setup-mode"]`).nth(capability === 'basic' ? 0 : 1)).toBeChecked();
+      await expect(page.locator('.ss-wizard-title + p')).toContainText(locale === 'en' ? 'Vision models are optional in both modes.' : '视觉模型始终可选。');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      if (locale === 'en') {
+        // Language names stay in their native scripts inside the selector.
+        expect(await page.locator('.ss-wizard-side h1, .ss-wizard-side > p, .ss-wizard-side nav, .sp-eyebrow, .ss-wizard-title, .ss-wizard-title + p, .ss-setup-modes, .ss-setup-flow').allTextContents()).not.toEqual(expect.arrayContaining([expect.stringMatching(/[\u3400-\u9fff]/)]));
+      }
+      await page.screenshot({path:info.outputPath(`${locale}-${capability}.png`),fullPage:true,animations:'disabled'});
+      await page.reload();
+      await expect(page.locator('.sp-language select')).toHaveValue(locale);
+      await expect(page.locator('.ss-setup-flow-node')).toHaveText(labels);
+      await page.locator('.ss-wizard-side nav button').last().click();
+      await expect(page.locator('.sp-eyebrow')).toContainText(`${locale === 'en' ? 'STEP' : '第'} 0${labels.length}`);
+      await expect(page.locator('.ss-wizard-footer .sp-primary')).toHaveText(locale === 'en'
+        ? capability === 'basic' ? 'Finish Basic Setup & Start' : 'Finish AI-enhanced Setup & Start'
+        : capability === 'basic' ? '完成基础配置并开始使用' : '完成 AI 增强配置并开始使用');
+      expect(patches).toEqual([]); expect(writes).toEqual([]);
+    });
+  }
+}
+
+test('language and mode switches preserve the setup step without authorizing anything', async ({page}) => {
+  const patches = await readiness(page);
+  await page.goto('/onboarding?mode=review&capability=ai&step=2');
+  await page.locator('.sp-language select').selectOption('en');
+  await expect(page.getByRole('heading', {name:'Check the AI Driver',exact:true})).toBeVisible();
+  await expect(page).toHaveURL(/step=2/);
+  await page.getByRole('radio',{name:'Basic Mode',exact:true}).click();
+  await expect(page.getByRole('radio',{name:'Basic Mode',exact:true})).toBeChecked();
+  await expect(page).toHaveURL(/step=3/);
+  await expect(page.locator('.ss-wizard-side nav button')).toHaveCount(3);
+  await page.locator('.sp-language select').selectOption('zh-CN');
+  await expect(page.getByRole('radio',{name:'基础模式',exact:true})).toBeChecked();
+  await expect(page.getByRole('heading',{name:'确认当前可用能力',exact:true})).toBeVisible();
+  expect(patches).toEqual([]);
+});
+
 test('missing engine has installation guidance and recheck can confirm readiness without installation side effects', async ({page}) => {
   await readiness(page);
   const actions:string[]=[];

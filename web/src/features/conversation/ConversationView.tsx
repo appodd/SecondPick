@@ -1,3 +1,4 @@
+import { t, useLocale } from "../../i18n";
 import type { CandidatePage, TaskDetail } from "../../api/types";
 import { CandidateCard } from "./CandidateCard";
 import { ConversationTimeline } from "./ConversationTimeline";
@@ -23,6 +24,7 @@ export function ConversationView({
   selectedListingId,
   onSelectListing,
 }: ConversationViewProps) {
+  useLocale();
   const history = useInfiniteQuery(queries.messages(taskDetail?.task.id ?? NaN));
   const hasMessages = history.data?.pages.some(page => page.items.length > 0);
   const [excerptOpen, setExcerptOpen] = useState(false);
@@ -38,7 +40,7 @@ export function ConversationView({
     }
   }, [history.data, hasMessages]);
   if (!taskDetail) {
-    return <section className="conversation-view">加载对话...</section>;
+    return <section className="conversation-view">{t("加载对话...")}</section>;
   }
 
   const candidates = candidatePage?.candidates.slice(0, 4) ?? [];
@@ -47,17 +49,17 @@ export function ConversationView({
   );
 
   return (
-    <section className="conversation-view" aria-label="对话时间线">
+    <section className="conversation-view" aria-label={t("对话时间线")}>
       <TaskHistoryPanel task={taskDetail} />
       {revisions.length > 0 && hasMessages && <details className="shortlist-full-analysis">
-        <summary>查看当前购买要求（已更新）</summary>
+        <summary>{t("查看当前购买要求（已更新）")}</summary>
         <p>{taskDetail.task.effective_goal}</p>
-        <p className="muted">历史回答保留当时的判断，请结合更新后的要求查看后续分析。</p>
+        <p className="muted">{t("历史回答保留当时的判断，请结合更新后的要求查看后续分析。")}</p>
       </details>}
       {(!hasMessages || taskDetail.reports.length > 0) && <ol className="conversation-timeline">
         {!hasMessages && <>
         <li className="conversation-item conversation-item--user">
-          <span className="conversation-item__label">原始目标</span>
+          <span className="conversation-item__label">{t("原始目标")}</span>
           <p>{taskDetail.task.original_goal}</p>
         </li>
         {revisions.map((revision) => (
@@ -65,18 +67,18 @@ export function ConversationView({
             className="conversation-item conversation-item--user"
             key={revision.id}
           >
-            <span className="conversation-item__label">偏好更新</span>
+            <span className="conversation-item__label">{t("偏好更新")}</span>
             <p>{revision.user_message}</p>
           </li>
         ))}
         <li className="conversation-item conversation-item--state">
-          <span className="conversation-item__label">当前任务状态</span>
+          <span className="conversation-item__label">{t("当前任务状态")}</span>
           <p>{taskDetail.task.effective_goal}</p>
         </li>
         </>}
         {taskDetail.reports.length > 0 ? (
           <li className="conversation-item conversation-item--state">
-            <span className="conversation-item__label">已保存报告</span>
+            <span className="conversation-item__label">{t("已保存报告")}</span>
             <ul className="report-links">
               {taskDetail.reports.map((report) => (
                 <li key={report.id}>
@@ -92,13 +94,13 @@ export function ConversationView({
 
       {(candidates.length > 0 || candidateError || candidateIsLoading) && <details className="candidate-excerpt" open={excerptOpen}
         onToggle={event => { excerptInitialized.current = true; setExcerptOpen(event.currentTarget.open); }}>
-        <summary id="candidate-excerpt-title" aria-label="当前候选摘录">当前候选摘录 <span>{candidatePage?.deduplicated_count ?? "–"} 条候选</span></summary>
+        <summary id="candidate-excerpt-title" aria-label={t("当前候选摘录")}>{t("当前候选摘录")}{" "}<span>{candidatePage?.deduplicated_count ?? "–"} {" "}{t("条候选")}</span></summary>
         {candidateError ? (
           <p className="scoped-error" role="status">
             {candidateError.message}
           </p>
         ) : candidateIsLoading ? (
-          <p className="muted">加载候选...</p>
+          <p className="muted">{t("加载候选...")}</p>
         ) : (
           <div className="candidate-grid">
             {candidates.map((candidate) => (

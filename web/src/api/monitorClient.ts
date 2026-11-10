@@ -1,3 +1,4 @@
+import { ui } from "../i18n";
 import { request } from "./client";
 
 export type MonitorState = "waiting" | "running" | "paused" | "stopped" | "needs_attention";
@@ -19,7 +20,7 @@ export interface Monitor extends MonitorScope {
 }
 export interface MonitorPage { enabled: boolean; platform_enabled: boolean; candidate_pool_count: number; items: Monitor[] }
 export interface MonitorReadiness { ready: boolean; checked_at: string; checks: { code: string; ok: boolean }[] }
-export const engineCheckGuidance: Record<string, { label: string; detail: string }> = {
+export const engineCheckGuidance: Record<string, { label: string; detail: string }> = ui({
   configuration: { label: '采集配置不完整', detail: '运行统一准备命令生成本地配置；已有自定义配置请先核对路径，不会自动覆盖。' },
   source: { label: '采集引擎尚未安装', detail: '统一准备命令会自动获取项目支持的固定版本，无需手动克隆另一个项目。' },
   revision: { label: '引擎版本或源码检查未通过', detail: '请核对 Git、引擎版本与本地修改。准备程序不会重置已有目录；请保留修改并按终端提示处理。' },
@@ -28,7 +29,7 @@ export const engineCheckGuidance: Record<string, { label: string; detail: string
   control_flow: { label: '采集适配不兼容', detail: '检查是否使用项目固定支持的引擎与依赖，不要自行替换为上游最新版。' },
   browser: { label: '采集浏览器未就绪', detail: '统一准备命令会安装用户级 Chromium。已有配置指定系统 Chrome 或 Edge 时，请确认对应浏览器可用。' },
   probe: { label: '环境探测未完成', detail: '检查终端中的失败阶段、权限或超时，处理后重新运行准备命令。' },
-};
+});
 export interface DiagnosticPage {
   items: { id: number; phase: string; code: string; created_at: string; counts: Record<string, number> }[];
   has_more: boolean; next_before_id: number | null;
@@ -60,7 +61,7 @@ export const monitorApi = {
   events: (taskId: number, id: number, cursor?: number) => request<DiagnosticPage>(`${path(taskId)}/${id}/events?limit=20${cursor ? `&before_id=${cursor}` : ""}`),
 };
 
-export const monitorErrors: Record<string, string> = {
+export const monitorErrors: Record<string, string> = ui({
   service_restarted: "服务已重启，监控已暂停。核对原范围后可恢复。",
   login_required: "登录状态不可用。请到设置页重新登录并验证，再恢复监控。",
   verification_required: "闲鱼要求安全验证，本次监控已暂停。请到设置页完成登录验证后恢复。",
@@ -75,8 +76,8 @@ export const monitorErrors: Record<string, string> = {
   engine_timezone_missing: "采集环境缺少时区数据，请修复本地引擎环境。",
   engine_failed: "本轮采集未完成，已保存的数据保留，可查看运行记录。",
   cancelled: "本轮采集已中止，已保存的数据保留。",
-};
-export const monitorPhases: Record<string, string> = {
+});
+export const monitorPhases: Record<string, string> = ui({
   bootstrap: "准备采集", timezone_check: "检查采集环境", engine_import: "加载采集引擎",
   collecting: "正在采集", completed: "采集程序已返回",
-};
+});

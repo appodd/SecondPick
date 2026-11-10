@@ -1,3 +1,4 @@
+import { t, ui, useLocale } from "../../i18n";
 import { Archive, Plus, Settings } from "lucide-react";
 import { NavLink, useLocation } from "react-router-dom";
 
@@ -29,7 +30,7 @@ function hrefForTask(taskId: number, search: string) {
   return query ? `/tasks/${taskId}?${query}` : `/tasks/${taskId}`;
 }
 
-const statusLabels: Record<string, string> = {
+const statusLabels: Record<string, string> = ui({
   queued: "排队中", running: "分析中", waiting_confirmation: "待确认", completed: "分析完成",
   failed: "分析失败", cancelled: "已停止", interrupted: "已中断",
   idle: "空闲",
@@ -38,7 +39,7 @@ const statusLabels: Record<string, string> = {
   blocked: "已阻断",
   cooldown: "冷却中",
   active: "进行中",
-};
+});
 
 function statusLabel(status: string) {
   return statusLabels[status] ?? status;
@@ -54,6 +55,7 @@ export function TaskList({
   truncated = false,
   onLoadMore,
 }: TaskListProps) {
+  useLocale();
   const location = useLocation();
 
   return (
@@ -61,30 +63,28 @@ export function TaskList({
       <div className="task-sidebar__header">
         <div className="product-title">
           <Archive aria-hidden="true" size={18} strokeWidth={1.8} />
-          <span>本地研究工作台</span>
+          <span>{t("本地研究工作台")}</span>
         </div>
         <NavLink
           className="new-research-button"
           to="/new"
         >
           <Plus aria-hidden="true" size={17} />
-          新研究
-        </NavLink>
+          {t("新研究")}</NavLink>
       </div>
 
-      <div className="task-groups" aria-label="任务列表">
-        {isLoading ? <p className="task-list-state">加载任务...</p> : null}
+      <div className="task-groups" aria-label={t("任务列表")}>
+        {isLoading ? <p className="task-list-state">{t("加载任务...")}</p> : null}
         {error ? (
           <p className="task-list-state task-list-state--error">
-            任务列表加载失败
-          </p>
+            {t("任务列表加载失败")}</p>
         ) : null}
         {!isLoading && !error && tasks.length === 0 ? (
-          <p className="task-list-state">暂无研究任务</p>
+          <p className="task-list-state">{t("暂无研究任务")}</p>
         ) : null}
         {tasks.length > 0 ? (
           <section className="task-group">
-            <h2>最近</h2>
+            <h2>{t("最近")}</h2>
             <ul>
               {tasks.map((task) => (
                 <li key={task.id}>
@@ -106,14 +106,14 @@ export function TaskList({
         ) : null}
         {!isLoading && !error && totalCount > 0 ? (
           <div className="task-history-pagination">
-            <span>显示 {returnedCount} / {totalCount} 个任务</span>
+            <span>{t("显示")}{" "}{returnedCount} / {totalCount} {" "}{t("个任务")}</span>
             {truncated && onLoadMore ? (
               <button
                 type="button"
                 disabled={isLoadingMore}
                 onClick={() => onLoadMore()}
               >
-                {isLoadingMore ? "加载中..." : "加载更多任务"}
+                {isLoadingMore ? t("加载中...") : t("加载更多任务")}
               </button>
             ) : null}
           </div>
@@ -127,8 +127,7 @@ export function TaskList({
         to="/settings"
       >
         <Settings aria-hidden="true" size={17} />
-        设置
-      </NavLink>
+        {t("设置")}</NavLink>
     </div>
   );
 }

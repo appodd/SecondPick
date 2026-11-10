@@ -2,6 +2,7 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
+import type { MonitorReadiness } from '../../api/monitorClient';
 import { useSystemState } from './systemState';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -13,7 +14,12 @@ it.each(['basic', 'ai', 'failure'] as const)('completion persists %s without iss
   cache.setQueryData(['setup-status'], { environment: [], codex: { cli_available: false }, xianyu: {} });
   cache.setQueryData(['system-health'], { status: 'ok' });
   cache.setQueryData(['browser-status'], { auth_status: 'verified', active_job: null });
-  cache.setQueryData(['system-engine'], { result: { ready: true, checked_at: new Date().toISOString() } });
+  // Match the API contract even though this test only exercises settings persistence.
+  // Mode-specific completion readiness is covered by systemState and onboarding tests.
+  const engine: MonitorReadiness = {
+    ready: true, checked_at: new Date().toISOString(), checks: [{ code: 'configuration', ok: true }],
+  };
+  cache.setQueryData(['system-engine'], { result: engine });
   const fetch = vi.fn().mockImplementation(async () => mode === 'failure'
     ? new Response(JSON.stringify({ error: { code: 'save_failed', message: 'Save failed' } }), { status: 500 })
     : new Response(JSON.stringify({ ...settings, setup_completed: true, setup_mode: mode })));

@@ -1,3 +1,4 @@
+import { uiText, t, useLocale } from '../i18n';
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import {
@@ -98,6 +99,7 @@ function WorkbenchLayout({
   onContextOpenChange?: (open: boolean) => void;
   contextKey?: string;
 }) {
+  useLocale();
   const location = useLocation();
   const tasks = useInfiniteQuery(queries.taskPages());
   const taskList = useMemo(
@@ -131,9 +133,9 @@ function WorkbenchLayout({
         onContextOpenChange={onContextOpenChange}
         context={context ?? (
           <ContextPanel
-            title="任务概览"
+            title={t("任务概览")}
             status={tasks.isError ? "任务列表加载失败" : "本地研究"}
-            description="选择研究任务后，这里将显示目标、覆盖范围与证据状态。"
+            description={t("选择研究任务后，这里将显示目标、覆盖范围与证据状态。")}
           />
         )}
       />
@@ -143,18 +145,20 @@ function WorkbenchLayout({
 }
 
 function HomeRoute() {
+  useLocale();
   return (
     <WorkbenchLayout>
       <WorkspacePlaceholder
-        eyebrow="本地只读工作台"
-        title="选择一个研究任务"
-        description="现有研究记录会显示在这里。点击“新研究”，从一句需求开始。"
+        eyebrow={t("本地只读工作台")}
+        title={t("选择一个研究任务")}
+        description={t("现有研究记录会显示在这里。点击“新研究”，从一句需求开始。")}
       />
     </WorkbenchLayout>
   );
 }
 
 function TaskRoute() {
+  useLocale();
   const { taskId } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const numericTaskId = Number(taskId);
@@ -257,7 +261,7 @@ function TaskRoute() {
       <WorkbenchLayout>
         <WorkspacePlaceholder
           eyebrow={`研究任务 ${taskId ?? ""}`}
-          title="任务加载失败"
+          title={t("任务加载失败")}
           description={task.error.message}
         />
       </WorkbenchLayout>
@@ -273,7 +277,7 @@ function TaskRoute() {
           taskDetail={task.data}
         />
       ) : listingEvidence.isLoading ? (
-        <p className="muted">加载商品证据...</p>
+        <p className="muted">{t("加载商品证据...")}</p>
       ) : evidenceData ? (
         <ListingEvidencePanel evidence={evidenceData} task={task.data} taskId={numericTaskId} onClose={() => updateSearch(next => {
           next.delete("listing");
@@ -281,7 +285,7 @@ function TaskRoute() {
         })} />
       ) : (
         <p className="scoped-error" role="status">
-          {listingEvidence.error?.message ?? "商品证据数据不完整。"}
+          {listingEvidence.error?.message ?? t("商品证据数据不完整。")}
         </p>
       )}
     </ContextPanel>
@@ -289,9 +293,9 @@ function TaskRoute() {
 
   const context = selectedView === "debug" ? (
     <ContextPanel
-      title="调试范围"
-      status="只读诊断"
-      description="仅显示任务覆盖、运行计数和全局平台访问事件。"
+      title={t("调试范围")}
+      status={t("只读诊断")}
+      description={t("仅显示任务覆盖、运行计数和全局平台访问事件。")}
     />
   ) : researchContext;
 
@@ -331,7 +335,7 @@ function TaskRoute() {
           debug.isError ? (
             <p className="scoped-error" role="status">{debug.error.message}</p>
           ) : debug.isLoading || !debug.data ? (
-            <div className="workspace-panel">加载调试信息...</div>
+            <div className="workspace-panel">{t("加载调试信息...")}</div>
           ) : (
             <DebugWorkspace snapshot={debug.data} />
           )
@@ -403,18 +407,19 @@ function TaskWorkspacePanel({
   onLoadMore: () => void;
   onSelectListing: (listingId: number) => void;
 }) {
+  useLocale();
   if (taskIsLoading) {
-    return <div className="workspace-panel">加载任务...</div>;
+    return <div className="workspace-panel">{t("加载任务...")}</div>;
   }
 
   if (selectedTab === "candidates") {
     return (
       <div className="workspace-panel" role="tabpanel">
-        <h2>全部候选</h2>
+        <h2>{t("全部候选")}</h2>
         {candidateError ? (
           <p className="scoped-error" role="status">{candidateError.message}</p>
         ) : candidateIsLoading || !candidatePage ? (
-          <p className="muted">加载候选...</p>
+          <p className="muted">{t("加载候选...")}</p>
         ) : (
           <CandidateTable
             candidatePage={candidatePage}
@@ -432,7 +437,7 @@ function TaskWorkspacePanel({
   if (selectedTab === "comparison") {
     return (
       <div className="workspace-panel" role="tabpanel">
-        <h2>对比</h2>
+        <h2>{t("对比")}</h2>
         <ComparisonView
           taskId={taskId}
           marketMedian={marketData?.overall.price_summary.median}
@@ -444,11 +449,11 @@ function TaskWorkspacePanel({
   if (selectedTab === "market") {
     return (
       <div className="workspace-panel" role="tabpanel">
-        <h2>市场</h2>
+        <h2>{t("市场")}</h2>
         {marketError ? (
           <p className="scoped-error" role="status">{marketError.message}</p>
         ) : marketIsLoading || !marketData ? (
-          <p className="muted">加载市场概览...</p>
+          <p className="muted">{t("加载市场概览...")}</p>
         ) : (
           <MarketOverview market={marketData} />
         )}
@@ -477,10 +482,11 @@ function ViewModeSwitch({
   selectedView: "research" | "debug";
   onSelectView: (view: "research" | "debug") => void;
 }) {
+  useLocale();
   return (
-    <div className="view-mode-switch" role="group" aria-label="工作区视图">
-      <button type="button" aria-pressed={selectedView === "research"} onClick={() => onSelectView("research")}>研究视图</button>
-      <button type="button" aria-pressed={selectedView === "debug"} onClick={() => onSelectView("debug")}>调试视图</button>
+    <div className="view-mode-switch" role="group" aria-label={t("工作区视图")}>
+      <button type="button" aria-pressed={selectedView === "research"} onClick={() => onSelectView("research")}>{t("研究视图")}</button>
+      <button type="button" aria-pressed={selectedView === "debug"} onClick={() => onSelectView("debug")}>{t("调试视图")}</button>
     </div>
   );
 }
@@ -494,11 +500,12 @@ function WorkspacePlaceholder({
   title: string;
   description: string;
 }) {
+  useLocale();
   return (
     <section className="workspace-placeholder" aria-labelledby="workspace-title">
       <p className="workspace-eyebrow">{eyebrow}</p>
-      <h1 id="workspace-title">{title}</h1>
-      <p>{description}</p>
+      <h1 id="workspace-title">{uiText(title)}</h1>
+      <p>{uiText(description)}</p>
     </section>
   );
 }

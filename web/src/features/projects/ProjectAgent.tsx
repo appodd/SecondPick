@@ -1,1 +1,1 @@
-export { AgentButton, ProjectAgentProvider, SharedAgentPanel, useProjectAgent } from "./UnifiedAgent";
+export { AgentButton, ProjectAgentLauncher, ProjectAgentProvider, SharedAgentPanel, useProjectAgent } from "./UnifiedAgent";

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError, api } from "./client";
+import { ApiError, api, displayApiError } from "./client";
+import { setLocale } from "../i18n";
 
 function validDebugPayload() {
   return {
@@ -50,9 +51,23 @@ function stubDebugResponse(payload: unknown) {
   );
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); setLocale('zh-CN'); });
 
 describe("API error handling", () => {
+  it('localizes defaults at display time while retaining status and diagnostic text', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('Service unavailable', {status: 503})));
+    const failure = await api.getTasks().catch((error: unknown) => error);
+    expect(displayApiError(failure)).toBe('请求失败。');
+    setLocale('en');
+    expect(displayApiError(failure)).toBe('Request failed.');
+    expect(failure).toMatchObject({status: 503, code: 'http_error', message: 'Request failed.'});
+  });
+  it('does not translate or discard specific server diagnostics', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({error:{code:'test_failure',message:'保留原始诊断 RAW-42'}}), {status: 503})));
+    const failure = await api.getTasks().catch((error: unknown) => error);
+    setLocale('en');
+    expect(displayApiError(failure)).toBe('保留原始诊断 RAW-42');
+  });
   it.each([
     ["", "text/plain"],
     ["<html>upstream failure</html>", "text/html"],

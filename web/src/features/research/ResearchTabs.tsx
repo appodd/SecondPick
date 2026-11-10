@@ -1,3 +1,4 @@
+import { t, useLocale } from "../../i18n";
 export type ResearchTab = "conversation" | "candidates" | "comparison" | "market" | "monitor";
 
 export interface ResearchTabsProps {
@@ -14,8 +15,9 @@ const tabs: { id: ResearchTab; label: string }[] = [
 ];
 
 export function ResearchTabs({ selectedTab, onSelectTab }: ResearchTabsProps) {
+  useLocale();
   return (
-    <div className="research-tabs" role="tablist" aria-label="研究视图">
+    <div className="research-tabs" role="tablist" aria-label={t("研究视图")}>
       {tabs.map((tab) => (
         <button
           aria-selected={selectedTab === tab.id}
@@ -29,7 +31,7 @@ export function ResearchTabs({ selectedTab, onSelectTab }: ResearchTabsProps) {
           role="tab"
           type="button"
         >
-          {tab.label}
+          {t(tab.label)}
         </button>
       ))}
     </div>

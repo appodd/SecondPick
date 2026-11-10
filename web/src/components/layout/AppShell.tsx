@@ -1,3 +1,4 @@
+import { LanguageSelector, t, useLocale } from '../../i18n';
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Menu, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 
@@ -23,6 +24,7 @@ export function AppShell({
   contextKey,
   onContextOpenChange,
 }: AppShellProps) {
+  useLocale();
   const isDesktop = useMediaQuery("(min-width: 1180px)", true);
   const isMobile = useMediaQuery("(max-width: 767px)");
   const [taskRailOpen, setTaskRailOpen] = useState(true);
@@ -48,30 +50,30 @@ export function AppShell({
       data-task-rail={showPersistentSidebar ? "open" : "closed"}
     >
       {showPersistentSidebar ? (
-        <nav className="app-shell__sidebar" aria-label="研究任务">
+        <nav className="app-shell__sidebar" aria-label={t("研究任务")}>
           {sidebar}
         </nav>
       ) : null}
-      <main ref={mainRef} className="app-shell__main">
+      <main ref={mainRef} className="app-shell__main"><LanguageSelector />
         {!isDesktop ? (
           <div className="app-shell__toolbar">
             {isMobile ? (
               <ResponsiveDrawer
-                triggerLabel="查看任务"
-                title="研究任务"
+                triggerLabel={t("查看任务")}
+                title={t("研究任务")}
                 side="left"
                 triggerIcon={<Menu aria-hidden="true" size={18} />}
                 open={navigationDrawerOpen}
                 onOpenChange={setNavigationDrawerOpen}
               >
-                <nav aria-label="研究任务">{sidebar}</nav>
+                <nav aria-label={t("研究任务")}>{sidebar}</nav>
               </ResponsiveDrawer>
             ) : (
               <button
                 className="icon-button"
                 type="button"
-                aria-label={taskRailOpen ? "收起任务导航" : "展开任务导航"}
-                title={taskRailOpen ? "收起任务导航" : "展开任务导航"}
+                aria-label={taskRailOpen ? t("收起任务导航") : t("展开任务导航")}
+                title={taskRailOpen ? t("收起任务导航") : t("展开任务导航")}
                 onClick={() => setTaskRailOpen((current) => !current)}
               >
                 {taskRailOpen ? (
@@ -82,19 +84,19 @@ export function AppShell({
               </button>
             )}
             <ResponsiveDrawer
-              triggerLabel="查看证据"
-              title="上下文检查器"
+              triggerLabel={t("查看证据")}
+              title={t("上下文检查器")}
               open={contextOpen}
               onOpenChange={onContextOpenChange}
             >
-              <aside aria-label="上下文检查器">{context}</aside>
+              <aside aria-label={t("上下文检查器")}>{context}</aside>
             </ResponsiveDrawer>
           </div>
         ) : null}
         <div className="app-shell__workspace">{main}</div>
       </main>
       {isDesktop ? (
-        <aside key={contextKey} className="app-shell__context" aria-label="上下文检查器">
+        <aside key={contextKey} className="app-shell__context" aria-label={t("上下文检查器")}>
           {context}
         </aside>
       ) : null}

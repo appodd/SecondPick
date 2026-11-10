@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import { useEffect, useState } from "react";
 
 const maximumSelections = 4;
@@ -48,7 +49,7 @@ export function useComparisonSelection(taskId: number) {
       return;
     }
     if (selectedIds.length >= maximumSelections) {
-      setError("每个任务最多对比 4 个候选");
+      setError(t("每个任务最多对比 4 个候选"));
       return;
     }
     save([...selectedIds, listingId]);

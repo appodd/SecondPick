@@ -18,7 +18,7 @@ const serverScript = path.join(webDirectory, "e2e", "serve_e2e.py");
 
 export default defineConfig({
   testDir: path.join(webDirectory, "e2e"),
-  testMatch: ["p4-image-evidence.spec.ts", "market-generality.spec.ts", "p3-market.spec.ts", "evidence-research.spec.ts", "investigations.spec.ts", "workbench.spec.ts", "visual-qa.spec.ts", "conversation.spec.ts", "collection.spec.ts", "monitor.spec.ts", "projects.spec.ts", "onboarding.spec.ts", "product-media-logs.spec.ts", "status-language.spec.ts", "product-detail.spec.ts", "overview.spec.ts", "monitor-tasks.spec.ts", "ai-feedback.spec.ts", "market-analysis.spec.ts", "workspace-runtime.spec.ts", "goal-continuity.spec.ts", "settings-navigation.spec.ts", "product-insights.spec.ts", "research-followup.spec.ts"],
+  testMatch: ["i18n.spec.ts", "p4-image-evidence.spec.ts", "market-generality.spec.ts", "p3-market.spec.ts", "evidence-research.spec.ts", "investigations.spec.ts", "workbench.spec.ts", "visual-qa.spec.ts", "conversation.spec.ts", "collection.spec.ts", "monitor.spec.ts", "projects.spec.ts", "onboarding.spec.ts", "product-media-logs.spec.ts", "status-language.spec.ts", "product-detail.spec.ts", "overview.spec.ts", "monitor-tasks.spec.ts", "ai-feedback.spec.ts", "market-analysis.spec.ts", "workspace-runtime.spec.ts", "goal-continuity.spec.ts", "settings-navigation.spec.ts", "product-insights.spec.ts", "research-followup.spec.ts"],
   fullyParallel: false,
   workers: 1, // Browser jobs are intentionally exclusive in the shared fixture database.
   retries: 0,

@@ -1,3 +1,4 @@
+import { uiText, t, useLocale } from '../../i18n';
 import {AutoCoverCache} from './AutoCoverCache';
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -32,6 +33,7 @@ export function Products({
   action: (fn: () => Promise<unknown>) => Promise<void>;
   busy: boolean;
 }) {
+  useLocale();
   const [params, setParams] = useSearchParams();
   const agent = useProjectAgent();
   const navigate=useNavigate(),favoriteLock=useRef(false);
@@ -104,25 +106,25 @@ export function Products({
     <div className={`ux2-products${filtersOpen?' is-filter-open':''}`}>
 
       {display !== "market" ? <ProductOverviewStats data={data} insights={insights} results={rows.length} params={params} update={update} /> : null}
-      <div className="sp-toolbar ux-polish-toolbar" aria-label="商品浏览工具">
+      <div className="sp-toolbar ux-polish-toolbar" aria-label={t("商品浏览工具")}>
         <label className="sp-search">
           <Search size={16} />
           <input
-            aria-label="搜索商品"
-            placeholder="搜索商品、编号、卖家或地区"
+            aria-label={t("搜索商品")}
+            placeholder={t("搜索商品、编号、卖家或地区")}
             value={searchInput}
             onCompositionStart={() => { composing.current = true; }}
             onCompositionEnd={event => { composing.current = false; setSearchInput(event.currentTarget.value); commitSearch(event.currentTarget.value); }}
             onChange={event => { setSearchInput(event.target.value); if (!composing.current && !(event.nativeEvent as InputEvent).isComposing) commitSearch(event.target.value); }}
           />
         </label>
-        <button className="ux2-filter-toggle" aria-expanded={filtersOpen} aria-controls="ux2-product-filters" onClick={()=>setFiltersOpen(value=>!value)}>筛选与排序{activeFilterCount?` · ${activeFilterCount}`:''}</button>
+        <button className="ux2-filter-toggle" aria-expanded={filtersOpen} aria-controls="ux2-product-filters" onClick={()=>setFiltersOpen(value=>!value)}>{t("筛选与排序")}{activeFilterCount?` · ${activeFilterCount}`:''}</button>
         <div id="ux2-product-filters" className="ux2-filter-controls"><select
-          aria-label="研究状态筛选"
+          aria-label={t("研究状态筛选")}
           value={filter}
           onChange={(event) => update({ state: event.target.value, page: "0" })}
         >
-          <option value="all">全部状态</option>
+          <option value="all">{t("全部状态")}</option>
           {[
             "waiting",
             "evaluated",
@@ -137,49 +139,47 @@ export function Products({
             </option>
           ))}
         </select>
-        <select aria-label="条件匹配筛选" value={params.get("match") ?? "all"} onChange={event => update({ match: event.target.value, page: "0" })}>
-          <option value="all">全部条件匹配</option>{Object.entries(matchLabels).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
+        <select aria-label={t("条件匹配筛选")} value={params.get("match") ?? "all"} onChange={event => update({ match: event.target.value, page: "0" })}>
+          <option value="all">{t("全部条件匹配")}</option>{Object.entries(matchLabels).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
         </select>
-        <select aria-label="AI 判断筛选" value={params.get("ai") ?? "all"} onChange={event => update({ ai: event.target.value, page: "0" })}>
-          <option value="all">全部 AI 判断</option>{Object.entries(aiLabels).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
+        <select aria-label={t("AI 判断筛选")} value={params.get("ai") ?? "all"} onChange={event => update({ ai: event.target.value, page: "0" })}>
+          <option value="all">{t("全部 AI 判断")}</option>{Object.entries(aiLabels).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
         </select>
         <select
-          aria-label="商品排序"
+          aria-label={t("商品排序")}
           value={sort}
           onChange={(event) => update({ sort: event.target.value, page: "0" })}
         >
-          <option value="new">最新入库</option>
-          <option value="price">价格从低到高</option>
-          <option value="match">条件匹配优先</option>
-          <option value="ai">报告候选优先</option>
+          <option value="new">{t("最新入库")}</option>
+          <option value="price">{t("价格从低到高")}</option>
+          <option value="match">{t("条件匹配优先")}</option>
+          <option value="ai">{t("报告候选优先")}</option>
         </select></div>
-        <div className="sp-view-switch" role="group" aria-label="商品视图"><button aria-pressed={display === "table"} onClick={() => setDisplay("table")}>
-          表格
-        </button>
+        <div className="sp-view-switch" role="group" aria-label={t("商品视图")}><button aria-pressed={display === "table"} onClick={() => setDisplay("table")}>
+          {t("表格")}</button>
         <button aria-pressed={grid} onClick={() => setDisplay("cards")}>
-          卡片
-        </button>
-        <button aria-pressed={display === "market"} onClick={() => setDisplay("market")}><ArrowUpRight size={14}/>行情分析</button></div>
-        {display !== "market" ? <details ref={fieldPicker} className="ux2-field-picker"><summary>字段显隐</summary><fieldset aria-label="显示字段">{optionalProductColumns.map(([key,name])=><label key={key}><input type="checkbox" checked={show(key)} onChange={()=>toggleColumn(key)}/>{name}</label>)}<div><button onClick={()=>update({columns:optionalProductColumns.map(c=>c[0]).join(',')})}>显示全部</button><button onClick={()=>update({columns:'match'})}>恢复默认</button></div></fieldset></details> : null}
+          {t("卡片")}</button>
+        <button aria-pressed={display === "market"} onClick={() => setDisplay("market")}><ArrowUpRight size={14}/>{t("行情分析")}</button></div>
+        {display !== "market" ? <details ref={fieldPicker} className="ux2-field-picker"><summary>{t("字段显隐")}</summary><fieldset aria-label={t("显示字段")}>{optionalProductColumns.map(([key,name])=><label key={key}><input type="checkbox" checked={show(key)} onChange={()=>toggleColumn(key)}/>{uiText(name)}</label>)}<div><button onClick={()=>update({columns:optionalProductColumns.map(c=>c[0]).join(',')})}>{t("显示全部")}</button><button onClick={()=>update({columns:'match'})}>{t("恢复默认")}</button></div></fieldset></details> : null}
 
       </div>
-      {display!=='market'?<div className="ux2-browser-meta"><span>{rows.length} 件匹配{visible.length?` · 本页 ${page*40+1}–${page*40+visible.length}`:''}{sort!=='new'?` · ${{price:'价格从低到高',match:'条件匹配优先',ai:'报告候选优先'}[sort]}`:''}</span><div><button disabled={!visible.length} onClick={()=>setSelected([...new Set([...selected,...visible.map(c=>c.listing_id)])])}>选择当前页</button>{search||filter!=='all'||params.get('match')&&params.get('match')!=='all'||params.get('ai')&&params.get('ai')!=='all'?<button onClick={()=>update({q:'',state:'all',match:'all',ai:'all',page:'0'})}>清除筛选</button>:null}</div></div>:null}
-      {display==='table'&&rows.length?<p className="ux2-table-hint">左右滑动表格，查看价格、研究状态与操作。</p>:null}
+      {display!=='market'?<div className="ux2-browser-meta"><span>{rows.length} {" "}{t("件匹配")}{visible.length?t(" · 本页 {0}–{1}", [page*40+1, page*40+visible.length]):''}{sort!=='new'?t(" · {0}", [{price:'价格从低到高',match:'条件匹配优先',ai:'报告候选优先'}[sort]]):''}</span><div><button disabled={!visible.length} onClick={()=>setSelected([...new Set([...selected,...visible.map(c=>c.listing_id)])])}>{t("选择当前页")}</button>{search||filter!=='all'||params.get('match')&&params.get('match')!=='all'||params.get('ai')&&params.get('ai')!=='all'?<button onClick={()=>update({q:'',state:'all',match:'all',ai:'all',page:'0'})}>{t("清除筛选")}</button>:null}</div></div>:null}
+      {display==='table'&&rows.length?<p className="ux2-table-hint">{t("左右滑动表格，查看价格、研究状态与操作。")}</p>:null}
       {selected.length && display !== "market" ? (
         <div className="sp-bulk">
-          <strong>已选择 {selected.length} 件</strong>{" "}
-          <button onClick={() => setSelected([])}>取消选择</button>
-          <button disabled={selected.length > 20||selectedMissing} onClick={() => agent.open(productAgentScope(data, params, selected))}>AI 分析选中商品</button>
-          <button disabled={selected.length<2||selected.length>4||selectedMissing} onClick={compareSelected}><Columns3 size={14}/>比较所选</button>
-          {selectedMissing?<small role="status">部分已选商品资料不可用，请重新选择。</small>:null}
-          {selected.length > 20 ? <small>最多20件，请减少选择。</small> : null}
+          <strong>{t("已选择")}{" "}{selected.length} {" "}{t("件")}</strong>{" "}
+          <button onClick={() => setSelected([])}>{t("取消选择")}</button>
+          <button disabled={selected.length > 20||selectedMissing} onClick={() => agent.open(productAgentScope(data, params, selected))}>{t("AI 分析选中商品")}</button>
+          <button disabled={selected.length<2||selected.length>4||selectedMissing} onClick={compareSelected}><Columns3 size={14}/>{t("比较所选")}</button>
+          {selectedMissing?<small role="status">{t("部分已选商品资料不可用，请重新选择。")}</small>:null}
+          {selected.length > 20 ? <small>{t("最多20件，请减少选择。")}</small> : null}
         </div>
       ) : null}
       {display === "market" ? <MarketAnalysis key={`${data.project.id}:${params.get("marketFor") ?? "project"}`} data={data} rows={rows} select={select} /> : !rows.length ? (
         <Panel>
-          <h2>{data.total?'没有匹配的商品':'还没有收录商品'}</h2>
-          <p>{data.total?'试试调整筛选条件，已有商品仍然保留。':'设置监控计划后，收集到的商品会出现在这里。'}</p>
-          {data.total?<button onClick={()=>update({q:'',state:'all',match:'all',ai:'all',page:'0'})}>清除筛选</button>:<button onClick={()=>navigate(contextual(`/projects/${data.project.id}?view=monitors`))}>查看监控计划</button>}
+          <h2>{data.total?t("没有匹配的商品"):t("还没有收录商品")}</h2>
+          <p>{data.total?t("试试调整筛选条件，已有商品仍然保留。"):t("设置监控计划后，收集到的商品会出现在这里。")}</p>
+          {data.total?<button onClick={()=>update({q:'',state:'all',match:'all',ai:'all',page:'0'})}>{t("清除筛选")}</button>:<button onClick={()=>navigate(contextual(`/projects/${data.project.id}?view=monitors`))}>{t("查看监控计划")}</button>}
         </Panel>
       ) : grid ? (
         <div className="sp-products-grid">
@@ -188,15 +188,14 @@ export function Products({
               <label>
                 <input
                   type="checkbox"
-                  aria-label={`选择 ${card.title}`}
+                  aria-label={t("选择 {0}", [card.title])}
                   checked={selected.includes(card.listing_id)}
                   onChange={() => toggle(card.listing_id)}
                 />
-                选择商品
-              </label>
+                {t("选择商品")}</label>
               <button
                 className="sp-card-image"
-                aria-label={`查看 ${card.title} 的图片与详情`}
+                aria-label={t("查看 {0} 的图片与详情", [card.title])}
                 onClick={() => select(card.listing_id)}
               >
                 <ProductThumbnail card={card} large />
@@ -210,14 +209,14 @@ export function Products({
               </button>
               <h2>{price(card)}</h2>
               <p>
-                {card.location ?? "地区未知"} · {card.seller_name ?? "卖家未知"}
+                {card.location ?? t("地区未知")} · {card.seller_name ?? t("卖家未知")}
               </p>
               {fields ? <ConditionCell insight={insights.items.get(card.listing_id)!} /> : null}
-              {show('condition')?<p>成色声明：{card.search_condition??'未知'}</p>:null}
-              {show('repair')?<p>维修等情况需在商品证据中核实</p>:null}
-              {show('source')?<p>采集来源：{card.source_run_ids.map(id=>`#${id}`).join(', ')||'待确认'}</p>:null}
+              {show('condition')?<p>{t("成色声明：")}{card.search_condition??t("未知")}</p>:null}
+              {show('repair')?<p>{t("维修等情况需在商品证据中核实")}</p>:null}
+              {show('source')?<p>{t("采集来源：")}{card.source_run_ids.map(id=>`#${id}`).join(', ')||t("待确认")}</p>:null}
               <ResearchCell card={card} insight={insights.items.get(card.listing_id)!} compact />
-              <div className="ux2-product-actions"><button onClick={()=>select(card.listing_id)}>查看详情 <ArrowUpRight size={13}/></button><button disabled={busy} aria-label={`${data.favorites.includes(card.listing_id)?'取消收藏':'收藏'}商品 #${card.listing_id}`} onClick={()=>void favorite(card.listing_id)}><Bookmark size={14} fill={data.favorites.includes(card.listing_id)?'currentColor':'none'}/>{data.favorites.includes(card.listing_id)?'已收藏':'收藏'}</button></div>
+              <div className="ux2-product-actions"><button onClick={()=>select(card.listing_id)}>{t("查看详情")}{" "}<ArrowUpRight size={13}/></button><button disabled={busy} aria-label={t("{0}商品 #{1}", [data.favorites.includes(card.listing_id)?t('取消收藏'):t('收藏'), card.listing_id])} onClick={()=>void favorite(card.listing_id)}><Bookmark size={14} fill={data.favorites.includes(card.listing_id)?'currentColor':'none'}/>{data.favorites.includes(card.listing_id)?t("已收藏"):t("收藏")}</button></div>
             </Panel>
           ))}
         </div>
@@ -229,7 +228,7 @@ export function Products({
                 <th>
                   <input
                     type="checkbox"
-                    aria-label="全选当前页"
+                    aria-label={t("全选当前页")}
                     ref={input=>{if(input)input.indeterminate=visible.some(c=>selected.includes(c.listing_id))&&!visible.every(c=>selected.includes(c.listing_id))}}
                     checked={
                       visible.length > 0 &&
@@ -251,15 +250,15 @@ export function Products({
                     }
                   />
                 </th>
-                <th>商品信息</th>
-                <th>挂牌价格</th>
-                {fields ? <th aria-sort={sort === "match" ? "ascending" : undefined}><button className="sp-column-sort" title="按初步符合、待核实、尚未判断、明确不符合排序" onClick={() => update({ sort: "match", page: "0" })}>条件匹配</button></th> : null}
-                <th>卖家 / 地区</th>
-                <th aria-sort={sort === "ai" ? "descending" : undefined}><button className="sp-column-sort" title="当前报告候选优先；具体判断可单独筛选" onClick={() => update({ sort: "ai", page: "0" })}>AI 判断 / 研究覆盖</button></th>
-                {show('condition')?<th>成色声明</th>:null}
-                {show('repair')?<th>维修与待核实</th>:null}
-                {show('source')?<th>采集来源</th>:null}
-                <th>操作</th>
+                <th>{t("商品信息")}</th>
+                <th>{t("挂牌价格")}</th>
+                {fields ? <th aria-sort={sort === "match" ? "ascending" : undefined}><button className="sp-column-sort" title={t("按初步符合、待核实、尚未判断、明确不符合排序")} onClick={() => update({ sort: "match", page: "0" })}>{t("条件匹配")}</button></th> : null}
+                <th>{t("卖家 / 地区")}</th>
+                <th aria-sort={sort === "ai" ? "descending" : undefined}><button className="sp-column-sort" title={t("当前报告候选优先；具体判断可单独筛选")} onClick={() => update({ sort: "ai", page: "0" })}>{t("AI 判断 / 研究覆盖")}</button></th>
+                {show('condition')?<th>{t("成色声明")}</th>:null}
+                {show('repair')?<th>{t("维修与待核实")}</th>:null}
+                {show('source')?<th>{t("采集来源")}</th>:null}
+                <th>{t("操作")}</th>
               </tr>
             </thead>
             <tbody>
@@ -268,7 +267,7 @@ export function Products({
                   <td>
                     <input
                       type="checkbox"
-                      aria-label={`选择 ${card.title}`}
+                      aria-label={t("选择 {0}", [card.title])}
                       checked={selected.includes(card.listing_id)}
                       onChange={() => toggle(card.listing_id)}
                     />
@@ -281,43 +280,41 @@ export function Products({
                     >
                       <ProductThumbnail card={card} />
                       <span>
-                        <strong>{card.title || "未记录标题"}</strong>
-                        <small>闲鱼 · 商品 #{card.listing_id}</small>
+                        <strong>{card.title || t("未记录标题")}</strong>
+                        <small>{t("闲鱼 · 商品 #")}{card.listing_id}</small>
                       </span>
                     </button>
                   </td>
                   <td className="sp-price">{price(card)}</td>
                   {fields ? <td><ConditionCell insight={insights.items.get(card.listing_id)!} /></td> : null}
                   <td>
-                    {card.seller_name ?? "未知"}
-                    <small>{card.location ?? "地区未知"}</small>
+                    {card.seller_name ?? t("未知")}
+                    <small>{card.location ?? t("地区未知")}</small>
                   </td>
                   <td>
                     <ResearchCell card={card} insight={insights.items.get(card.listing_id)!} compact />
                   </td>
-                  {show('condition')?<td>{card.search_condition??'未知'}</td>:null}
-                  {show('repair')?<td><button onClick={()=>select(card.listing_id)}>查看证据</button></td>:null}
-                  {show('source')?<td>{card.source_run_ids.map(id=>`#${id}`).join(', ')||'来源待确认'}</td>:null}
-                  <td><div className="ux2-product-actions"><button onClick={()=>select(card.listing_id)} aria-label={`查看商品 #${card.listing_id} 详情`}>详情</button><button disabled={busy} aria-label={`${data.favorites.includes(card.listing_id)?'取消收藏':'收藏'}商品 #${card.listing_id}`} onClick={()=>void favorite(card.listing_id)}><Bookmark size={14} fill={data.favorites.includes(card.listing_id)?'currentColor':'none'}/></button></div></td>
+                  {show('condition')?<td>{card.search_condition??t("未知")}</td>:null}
+                  {show('repair')?<td><button onClick={()=>select(card.listing_id)}>{t("查看证据")}</button></td>:null}
+                  {show('source')?<td>{card.source_run_ids.map(id=>`#${id}`).join(', ')||t("来源待确认")}</td>:null}
+                  <td><div className="ux2-product-actions"><button onClick={()=>select(card.listing_id)} aria-label={t("查看商品 #{0} 详情", [card.listing_id])}>{t("详情")}</button><button disabled={busy} aria-label={t("{0}商品 #{1}", [data.favorites.includes(card.listing_id)?t('取消收藏'):t('收藏'), card.listing_id])} onClick={()=>void favorite(card.listing_id)}><Bookmark size={14} fill={data.favorites.includes(card.listing_id)?'currentColor':'none'}/></button></div></td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
-      {display !== "market" ? <div className="sp-pagination" role="navigation" aria-label="商品分页">
-        <span aria-live="polite">共 {rows.length} 件 · 每页 40 件 · 第 {pageCount ? page + 1 : 0} / {pageCount} 页</span>
+      {display !== "market" ? <div className="sp-pagination" role="navigation" aria-label={t("商品分页")}>
+        <span aria-live="polite">{t("共")}{" "}{rows.length} {" "}{t("件 · 每页 40 件 · 第")}{" "}{pageCount ? page + 1 : 0} / {pageCount} {" "}{t("页")}</span>
         <button disabled={page === 0} onClick={() => update({ page: String(page - 1) })}>
-          上一页
-        </button>
+          {t("上一页")}</button>
         <button
           disabled={(page + 1) * 40 >= rows.length}
           onClick={() => update({ page: String(page + 1) })}
         >
-          下一页
-        </button>
+          {t("下一页")}</button>
       </div> : null}
-      <details className="sp-secondary-details sp-disclosure"><summary>证据变化与待复评</summary><EvidenceChanges data={data} compact /></details>
+      <details className="sp-secondary-details sp-disclosure"><summary>{t("证据变化与待复评")}</summary><EvidenceChanges data={data} compact /></details>
       <AutoCoverCache taskId={data.project.id}/>
     </div>
   );

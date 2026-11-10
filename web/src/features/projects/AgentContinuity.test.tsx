@@ -2,11 +2,11 @@ import {useState} from 'react';
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {MemoryRouter} from 'react-router-dom';import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {afterEach,expect,it,vi} from 'vitest';
-import {ProjectAgentProvider,SharedAgentPanel,useProjectAgent} from './ProjectAgent';
+import {ProjectAgentLauncher,ProjectAgentProvider,SharedAgentPanel,useProjectAgent} from './ProjectAgent';
 import type {ProjectOverview} from '../../api/projectClient';import {request} from '../../api/client';
 vi.mock('../../api/client',()=>({request:vi.fn()}));vi.mock('./GoalContinuity',()=>({useGoalContinuity:()=>({state:'unversioned'})}));
 const data={project:{id:1,title:'项目A',goal:'手柄'},cards:[{listing_id:1,title:'商品一'},{listing_id:2,title:'商品二'}],studies:[],favorites:[],policy:{paused:0,completed:0},goal_context:{current_revision:2}} as unknown as ProjectOverview;
-function Entry(){const a=useProjectAgent();return <><button onClick={()=>a.open()}>打开 Agent</button><SharedAgentPanel select={()=>{}}/></>}
+function Entry(){const a=useProjectAgent();return <><ProjectAgentLauncher/><button onClick={()=>a.open()}>打开 Agent</button><SharedAgentPanel select={()=>{}}/></>}
 function Shell({id=1}:{id?:number}){const [selected,setSelected]=useState<number[]>([]),[view,setView]=useState('products');return <ProjectAgentProvider key={id} data={id===1?data:{...data,project:{id:2,title:'项目B',goal:'键盘',status:'active'},cards:[]}} view={view} selected={selected}><button onClick={()=>setSelected([1,2])}>选择两件</button><button onClick={()=>setView('shortlist')}>切换页面</button><Entry/></ProjectAgentProvider>}
 afterEach(()=>{cleanup();vi.restoreAllMocks()});
 function wrap(child:React.ReactNode,client=new QueryClient({defaultOptions:{queries:{retry:false}}})){return <MemoryRouter><QueryClientProvider client={client}>{child}</QueryClientProvider></MemoryRouter>}

@@ -748,4 +748,14 @@
 .ss-setup-mode-grid label:has(input:focus-visible){outline:2px solid #315dfa;outline-offset:3px}
 .ss-setup-modes:disabled label{cursor:wait;opacity:.65}
 .ss-research-authorization{padding:14px;border:1px solid #dfe6ff;border-radius:10px;background:#f5f7ff;font-size:13px;line-height:1.7}
+.ss-setup-flow{margin:22px 0;padding:18px 16px;border-radius:12px;background:#f4f6ff}
+.ss-setup-flow ol{display:flex;align-items:stretch;gap:8px;list-style:none;margin:0;padding:0}
+.ss-setup-flow li{display:flex;align-items:center;gap:8px;flex:1;min-width:0}
+.ss-setup-flow-node{display:flex;flex-direction:column;align-items:center;gap:9px;flex:1;min-width:0;text-align:center;font-size:12px;line-height:1.5;color:#475569}
+.ss-setup-flow-node>svg{color:#4667ef;flex-shrink:0}
+.ss-setup-flow-ai .ss-setup-flow-node{color:#6143aa;font-weight:650}
+.ss-setup-flow-ai .ss-setup-flow-node>svg{color:#805ac1}
+.ss-setup-flow-arrow{flex-shrink:0;color:#94a3b8}
+.ss-setup-flow p{font-size:12px;line-height:1.7;color:#64748b;margin:16px 0 0}
 @media(max-width:700px){.ss-setup-mode-grid{grid-template-columns:1fr}}
+@media(max-width:480px){.ss-setup-flow ol{flex-direction:column;gap:12px}.ss-setup-flow-node{flex-direction:row;text-align:left}.ss-setup-flow-arrow{display:none}}

@@ -1,3 +1,4 @@
+import { uiText, t, useLocale } from '../../i18n';
 import { Pause, RotateCcw } from "lucide-react";
 import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -11,6 +12,7 @@ import { canToggleMonitor, monitorStartAction, startLabel, type MonitorTask } fr
 import { useEntryHref } from "./contextNavigation";
 
 export function MonitorTaskActions({ task, projectId, compact = false }: { task: MonitorTask; projectId: number; compact?: boolean }) {
+  useLocale();
   const cache = useQueryClient();
   const entry = useEntryHref(projectId);
   const [pendingAction, setPendingAction] = useState<"pause" | "stop" | "resume" | "rerun" | null>(null);
@@ -33,7 +35,7 @@ export function MonitorTaskActions({ task, projectId, compact = false }: { task:
   const unavailableReason = !fresh ? "当前状态尚未确认，请先查看详情或等待刷新。" : monitor.desired_state ? "正在等待当前采集退出，请稍后再操作。" : exhausted ? "已用完原确认轮次，请在新建监控中确认新的采集范围。" : null;
   async function control(action: "pause" | "stop" | "resume" | "rerun") {
     if (submitting.current) return;
-    if (action === "rerun" && task.window?.mode === "once" && !window.confirm(`重新采集将按当前范围搜索“${monitor!.keyword}”，最多 ${monitor!.max_pages} 页、${monitor!.max_items} 件商品${monitor!.collect_seller_profiles ? '，包含卖家资料采集' : ''}。\n将新建一轮执行，已有商品和历史记录保留。是否开始？`)) return;
+    if (action === "rerun" && task.window?.mode === "once" && !window.confirm(t("重新采集将按当前范围搜索“{0}”，最多 {1} 页、{2} 件商品{3}。\n将新建一轮执行，已有商品和历史记录保留。是否开始？", [monitor!.keyword, monitor!.max_pages, monitor!.max_items, monitor!.collect_seller_profiles ? '，包含卖家资料采集' : '']))) return;
     submitting.current = true;
     setPendingAction(action); setError(""); setLoginHelp(false); setFeedback("");
     try {
@@ -55,24 +57,24 @@ export function MonitorTaskActions({ task, projectId, compact = false }: { task:
   return <div className="mt-controls">
     <div className="sp-actions">
         {toggle ? <div className="mt-monitor-switch-control">
-          <button type="button" className="mt-monitor-switch" role="switch" aria-label="监控开关" aria-checked={enabled} aria-busy={pending || !!monitor.desired_state}
-            title={unavailableReason ?? (enabled ? '暂停当前采集与后续调度，已有记录保留。' : '恢复后续调度，实际采集状态以上方记录为准。')}
+          <button type="button" className="mt-monitor-switch" role="switch" aria-label={t("监控开关")} aria-checked={enabled} aria-busy={pending || !!monitor.desired_state}
+            title={unavailableReason ?? (enabled ? t("暂停当前采集与后续调度，已有记录保留。") : t("恢复后续调度，实际采集状态以上方记录为准。"))}
             disabled={!fresh || pending || !!monitor.desired_state || (!enabled && exhausted)} onClick={() => {
-              if (enabled && monitor.state === 'running' && !window.confirm('暂停监控会停止当前采集，并暂停后续调度。是否继续？')) return;
+              if (enabled && monitor.state === 'running' && !window.confirm(t("暂停监控会停止当前采集，并暂停后续调度。是否继续？"))) return;
               void control(enabled ? 'pause' : 'resume');
             }}><span /></button>
-          <span className="mt-monitor-switch-label" aria-live="polite">{switchLabel}</span>
+          <span className="mt-monitor-switch-label" aria-live="polite">{uiText(switchLabel)}</span>
         </div> : null}
-        {!toggle && enabled ? <button title={task.window?.mode === 'once' ? '暂停会中止当前采集，已有记录会保留。' : '暂停会中止当前采集，并暂停后续调度。'} disabled={!fresh || pending || !!monitor.desired_state} onClick={() => {
-          if (toggle && monitor.state === 'running' && !window.confirm('暂停监控会停止当前采集，并暂停后续调度。是否继续？')) return;
+        {!toggle && enabled ? <button title={task.window?.mode === 'once' ? t("暂停会中止当前采集，已有记录会保留。") : t("暂停会中止当前采集，并暂停后续调度。")} disabled={!fresh || pending || !!monitor.desired_state} onClick={() => {
+          if (toggle && monitor.state === 'running' && !window.confirm(t("暂停监控会停止当前采集，并暂停后续调度。是否继续？"))) return;
           void control('pause');
-        }}><Pause size={13}/>{task.window?.mode === 'once' ? '暂停采集' : '暂停监控'}</button> : null}
+        }}><Pause size={13}/>{task.window?.mode === 'once' ? t("暂停采集") : t("暂停监控")}</button> : null}
         {!toggle && start ? <button className="mt-restart-action" title={unavailableReason ?? undefined} disabled={!fresh || pending || exhausted} onClick={() => void control(start)}><RotateCcw size={13}/>{startLabel(task)}</button> : null}
-      {!compact && monitor.state !== "stopped" ? <button disabled={!fresh || pending || !!monitor.desired_state} onClick={() => void control("stop")}>停止监控（含当前采集）</button> : null}
+      {!compact && monitor.state !== "stopped" ? <button disabled={!fresh || pending || !!monitor.desired_state} onClick={() => void control("stop")}>{t("停止监控（含当前采集）")}</button> : null}
     </div>
-    {pending ? <p role="status">正在提交操作，实际状态以后端返回为准…</p> : null}
-    {!pending && feedback ? <p role="status">{feedback}</p> : null}
-    {unavailableReason ? <p className="sp-muted" role="note">{unavailableReason}</p> : null}
-    {error ? <p role="alert" className="sp-error">{error}{loginHelp ? <Link className="mt-error-link" to={entry('/settings?section=xianyu')}>前往闲鱼账户设置 →</Link> : null}</p> : null}
+    {pending ? <p role="status">{t("正在提交操作，实际状态以后端返回为准…")}</p> : null}
+    {!pending && feedback ? <p role="status">{uiText(feedback)}</p> : null}
+    {unavailableReason ? <p className="sp-muted" role="note">{uiText(unavailableReason)}</p> : null}
+    {error ? <p role="alert" className="sp-error">{uiText(error)}{loginHelp ? <Link className="mt-error-link" to={entry('/settings?section=xianyu')}>{t("前往闲鱼账户设置 →")}</Link> : null}</p> : null}
   </div>;
 }

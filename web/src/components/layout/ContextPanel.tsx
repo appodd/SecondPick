@@ -1,3 +1,4 @@
+import { t, useLocale } from "../../i18n";
 import type { ReactNode } from "react";
 
 export interface ContextPanelProps {
@@ -13,6 +14,7 @@ export function ContextPanel({
   status,
   description,
 }: ContextPanelProps) {
+  useLocale();
   if (children) {
     return <div className="context-panel">{children}</div>;
   }
@@ -20,22 +22,22 @@ export function ContextPanel({
   return (
     <div className="context-panel">
       <div className="context-panel__heading">
-        <p>上下文检查器</p>
-        <h2>{title ?? "上下文"}</h2>
+        <p>{t("上下文检查器")}</p>
+        <h2>{title ?? t("上下文")}</h2>
       </div>
       <div className="context-panel__status">
         <span className="status-indicator" aria-hidden="true" />
-        {status ?? "只读"}
+        {status ?? t("只读")}
       </div>
-      {description ? <p className="context-panel__description">{description}</p> : null}
+      {description ? <p className="context-panel__description">{t(description)}</p> : null}
       <dl className="context-panel__facts">
         <div>
-          <dt>证据模式</dt>
-          <dd>只读</dd>
+          <dt>{t("证据模式")}</dt>
+          <dd>{t("只读")}</dd>
         </div>
         <div>
-          <dt>数据来源</dt>
-          <dd>本地记录</dd>
+          <dt>{t("数据来源")}</dt>
+          <dd>{t("本地记录")}</dd>
         </div>
       </dl>
     </div>

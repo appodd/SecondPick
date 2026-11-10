@@ -1,3 +1,4 @@
+import { uiText, t, useLocale } from '../../i18n';
 import { useQueries } from "@tanstack/react-query";
 
 import { queries } from "../../api/queries";
@@ -52,6 +53,7 @@ export function ComparisonView({
   marketMedian?: number | null;
   taskId: number;
 }) {
+  useLocale();
   const comparison = useComparisonSelection(taskId);
   const results = useQueries({
     queries: comparison.selectedIds.map((listingId) =>
@@ -62,14 +64,14 @@ export function ComparisonView({
   if (comparison.selectedIds.length < 2) {
     return (
       <div className="comparison-empty">
-        <p>至少选择 2 个候选后才能对比，最多可选 4 个。</p>
-        <p className="muted">请在“全部候选”中勾选需要对比的商品。</p>
+        <p>{t("至少选择 2 个候选后才能对比，最多可选 4 个。")}</p>
+        <p className="muted">{t("请在“全部候选”中勾选需要对比的商品。")}</p>
       </div>
     );
   }
 
   if (results.some((result) => result.isLoading)) {
-    return <p className="muted">加载对比证据...</p>;
+    return <p className="muted">{t("加载对比证据...")}</p>;
   }
 
   const failed = results.find((result) => result.isError);
@@ -99,13 +101,12 @@ export function ComparisonView({
       <table className="data-table comparison-table">
         <thead>
           <tr>
-            <th scope="col">字段</th>
+            <th scope="col">{t("字段")}</th>
             {evidence.map((item) => (
               <th key={item.listing_id} scope="col">
                 <span>{item.title}</span>
                 <button onClick={() => comparison.remove(item.listing_id)} type="button">
-                  移出对比
-                </button>
+                  {t("移出对比")}</button>
               </th>
             ))}
           </tr>
@@ -113,7 +114,7 @@ export function ComparisonView({
         <tbody>
           {rows.map(([label, renderValue]) => (
             <tr key={label}>
-              <th scope="row">{label}</th>
+              <th scope="row">{uiText(label)}</th>
               {evidence.map((item) => <td key={item.listing_id}>{renderValue(item)}</td>)}
             </tr>
           ))}

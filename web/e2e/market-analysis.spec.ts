@@ -220,8 +220,8 @@ test("cancel monitor plan preserves source and Agent configuration requests rema
   const {writes}=await fixture(page);
   await page.goto('/projects/10?view=monitors');
   await page.getByRole('button',{name:'新建监控',exact:true}).click();
-  const plan=page.getByRole('dialog',{name:'监控计划草案',exact:true});
-  await plan.getByRole('button',{name:'关闭监控计划草案',exact:true}).click();
+  const plan=page.getByRole('dialog',{name:'新建监控任务',exact:true});
+  await plan.getByRole('button',{name:'关闭新建监控任务',exact:true}).click();
   await page.goto('/projects/10?view=products&display=cards&q=M2&sort=price');
   await page.getByRole('button',{name:'打开项目 Agent'}).click();
   const agent=page.getByRole('complementary',{name:'SecondPick Agent 对话栏'});

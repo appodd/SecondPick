@@ -1,3 +1,4 @@
+import { uiText, t, useLocale, LanguageSelector } from '../../i18n';
 import { useEffect, useState } from "react";
 import {
   Link,
@@ -22,7 +23,7 @@ import { Products } from "./Products";
 import { Shortlist } from "./Shortlist";
 import { Research } from "./Research";
 import { Monitors } from "./Monitors";
-import { AgentButton, ProjectAgentProvider, SharedAgentPanel } from "./ProjectAgent";
+import { AgentButton, ProjectAgentLauncher, ProjectAgentProvider, SharedAgentPanel } from "./ProjectAgent";
 import { ProjectCreator } from "./ProjectCreator";
 import { MonitorCreator } from "./MonitorCreator";
 import "./projects.css";
@@ -38,6 +39,7 @@ import { ContextReturnLink } from "./ContextReturnLink";
 import { marketHref } from "../market/marketAnalysis";
 
 export function ProjectWorkspace() {
+  useLocale();
   const projectId = useMatch("/projects/:projectId")?.params.projectId;
   const [params, setParams] = useSearchParams();
   const location = useLocation();
@@ -134,15 +136,16 @@ export function ProjectWorkspace() {
           <span>
             <Sparkles size={21} />
           </span>
-          SecondPick <small>AI 二手选购研究</small>
+          SecondPick <small>{t("AI 二手选购研究")}</small>
         </Link>
-        <button className="sp-mobile-tools" aria-expanded={mobileMenu} aria-controls="sp-workspace-navigation" onClick={() => setMobileMenu(open => !open)}>{mobileMenu ? "收起导航" : "更多导航"}</button>
+        <div className="sp-global-tools"><ProjectAgentLauncher /><LanguageSelector /></div>
+        <button className="sp-mobile-tools" aria-expanded={mobileMenu} aria-controls="sp-workspace-navigation" onClick={() => setMobileMenu(open => !open)}>{mobileMenu ? t("收起导航") : t("更多导航")}</button>
       </header>
       <aside id="sp-workspace-navigation" className={`sp-side${mobileMenu ? " sp-mobile-expanded" : ""}`}>
         <div className="sp-project-entry">
         <select
           className="sp-mobile-project"
-          aria-label="切换选购项目"
+          aria-label={t("切换选购项目")}
           value={id || ""}
           onChange={(event) =>
             navigate(
@@ -150,42 +153,41 @@ export function ProjectWorkspace() {
             )
           }
         >
-          <option value="">选择选购项目</option>
+          <option value="">{t("选择选购项目")}</option>
           {tasks.data?.items.map((task) => (
             <option key={task.id} value={task.id}>
               {task.title}
             </option>
           ))}
         </select>
-        <div className="sp-side-label">选购项目</div>
+        <div className="sp-side-label">{t("选购项目")}</div>
         <button className="sp-new" onClick={() => setNewProject(true)}>
           <Plus size={17} />
-          新建选购项目
-        </button>
+          {t("新建选购项目")}</button>
         </div>
         <div className="sp-project-region">
-        {tasks.isLoading ? <p>加载项目…</p> : null}
+        {tasks.isLoading ? <p>{t("加载项目…")}</p> : null}
         {tasks.error ? (
           <p role="alert">
-            项目加载失败 <button onClick={() => tasks.refetch()}>重试</button>
+            {t("项目加载失败")}<button onClick={() => tasks.refetch()}>{t("重试")}</button>
           </p>
         ) : null}
         <ProjectRuntimeNavigation tasks={tasks.data} active={id} returnHref={isSettings ? back.href : undefined} />
         </div>
         <section className="sp-nav-group" aria-labelledby="workspace-nav-label">
-          <div className="sp-side-label" id="workspace-nav-label">全局工作空间</div>
-          <nav aria-label="全局工作空间">
+          <div className="sp-side-label" id="workspace-nav-label">{t("全局工作空间")}</div>
+          <nav aria-label={t("全局工作空间")}>
             <button className={`sp-runtime-entry${!isSettings && params.get("runtime") === "1" ? " active" : ""}`} aria-current={!isSettings && params.get("runtime") === "1" ? "page" : undefined} onClick={() => {
               if (isSettings) { const target = new URL(back.href, "https://secondpick.local"); target.searchParams.set("runtime", "1"); navigate(`${target.pathname}${target.search}`); }
               else { const next = new URLSearchParams(params); next.set("runtime", "1"); setParams(next); }
-            }}><PanelsTopLeft size={17} />运行中心</button>
+            }}><PanelsTopLeft size={17} />{t("运行中心")}</button>
           </nav>
         </section>
         {id > 0 ? (
           <section className="sp-nav-group" aria-labelledby="project-nav-label">
-            <div className="sp-side-label" id="project-nav-label">当前项目</div>
-            <nav aria-label="当前项目">
-              {[{ title: "决策与商品", items: views.slice(0, 3) }, { title: "采集与研究执行", items: views.slice(3) }].map(group => <div className="sp-project-nav-section" role="group" aria-label={group.title} key={group.title}>
+            <div className="sp-side-label" id="project-nav-label">{t("当前项目")}</div>
+            <nav aria-label={t("当前项目")}>
+              {[{ title: t("决策与商品"), items: views.slice(0, 3) }, { title: t("采集与研究执行"), items: views.slice(3) }].map(group => <div className="sp-project-nav-section" role="group" aria-label={group.title} key={group.title}>
               <div className="sp-nav-subheading" aria-hidden="true">{group.title}</div>
               {group.items.map(([key, name, Icon]) => (
                 <button
@@ -195,44 +197,41 @@ export function ProjectWorkspace() {
                   onClick={() => changeView(key)}
                 >
                   <Icon size={17} />
-                  {name}
+                  {uiText(name)}
                 </button>
               ))}
               </div>)}
             </nav>
           </section>
         ) : null}
-        <div className="ss-sidebar-bottom"><FirstRunEntry suppress={newProject || isSettings} /><Link className={`ss-side-link${isSettings ? " active" : ""}`} aria-current={isSettings ? "page" : undefined} to={isSettings ? `${location.pathname}${location.search}` : id > 0 ? entry("/settings") : "/settings"}><Settings size={17} />设置</Link></div>
+        <div className="ss-sidebar-bottom"><FirstRunEntry suppress={newProject || isSettings} /><Link className={`ss-side-link${isSettings ? " active" : ""}`} aria-current={isSettings ? "page" : undefined} to={isSettings ? `${location.pathname}${location.search}` : id > 0 ? entry("/settings") : "/settings"}><Settings size={17} />{t("设置")}</Link></div>
       </aside>
       <main
         className={`sp-main ${isSettings ? "ss-main" : ""}`}
       >
         {createdProject && !(monitorProject && (monitorDraft || params.get("setup") === "1")) ? (
-          <Panel className="sp-notice"><p role="status">选购项目已创建：{createdProject.title}</p></Panel>
+          <Panel className="sp-notice"><p role="status">{t("选购项目已创建：")}{createdProject.title}</p></Panel>
         ) : null}
         {isSettings ? <Outlet /> : null}
         {!projectId && !isSettings ? (
           <>
             <div className="sp-heading">
               <div>
-                <p className="sp-eyebrow">你的下一次理性选购</p>
-                <h1>{tasks.data?.items.length ? "继续你的选购研究" : "把寻找，交给研究。"}</h1>
-                <p>建立选购目标，持续观察市场，用有依据的结论做决定。</p>
+                <p className="sp-eyebrow">{t("你的下一次理性选购")}</p>
+                <h1>{tasks.data?.items.length ? t("继续你的选购研究") : t("把寻找，交给研究。")}</h1>
+                <p>{t("建立选购目标，持续观察市场，用有依据的结论做决定。")}</p>
               </div>
             </div>
             <Panel>
               <Sparkles className="sp-blue" size={28} />
-              <h2>{tasks.data?.items.length ? "选择已有项目，或开始新的选购" : "开始一个选购项目"}</h2>
+              <h2>{tasks.data?.items.length ? t("选择已有项目，或开始新的选购") : t("开始一个选购项目")}</h2>
               <p>
-                告诉 SecondPick
-                想买什么。确认需求和监控计划后，商品与研究成果会积累在这里。
-              </p>
+                {t("告诉 SecondPick 想买什么。确认需求和监控计划后，商品与研究成果会积累在这里。")}</p>
               <button
                 className="sp-primary"
                 onClick={() => setNewProject(true)}
               >
-                新建选购项目
-              </button>
+                {t("新建选购项目")}</button>
             </Panel>
             <div className="sp-home-grid">
               {tasks.data?.items.map((task) => (
@@ -245,7 +244,7 @@ export function ProjectWorkspace() {
                   <h2>{task.title}</h2>
                   <p>
                     {" "}
-                    {task.status === "completed" ? "已完成" : "选购研究"}
+                    {task.status === "completed" ? t("已完成") : t("选购研究")}
                   </p>
                 </Link>
               ))}
@@ -254,52 +253,50 @@ export function ProjectWorkspace() {
         ) : null}
         {projectId && project.isLoading ? (
           <Panel>
-            <p role="status">正在加载真实项目状态…</p>
+            <p role="status">{t("正在加载真实项目状态…")}</p>
           </Panel>
         ) : null}
         {projectId && project.error ? (
           <Panel>
-            <h2>项目暂不可用</h2>
+            <h2>{t("项目暂不可用")}</h2>
             <p role="alert">{project.error.message}</p>
-            <button onClick={() => project.refetch()}>重新连接</button>
+            <button onClick={() => project.refetch()}>{t("重新连接")}</button>
           </Panel>
         ) : null}
         {data && !isSettings ? (
           <>
             <div className="sp-breadcrumb">
-              选购项目 / {data.project.title} /{" "}
-              {views.find(([key]) => key === view)?.[1]}{data.policy.budget !== null ? ` · 预算 ¥${data.policy.budget.toLocaleString()}` : ""}
+              {t("选购项目 /")}{data.project.title} /{" "}
+              {views.find(([key]) => key === view)?.[1]}{data.policy.budget !== null ? t(" · 预算 ¥{0}", [data.policy.budget.toLocaleString()]) : ""}
             </div>
             <div className="sp-heading">
               <div>
                 <h1>
                   {views.find(([key]) => key === view)?.[1]}
                 </h1>
-                <p className="sp-page-description">{view === "monitors" ? <>管理搜索与采集计划，查看运行状态；采集到的商品可在<Link to={contextHref(id, `/projects/${id}?view=products`, `${location.pathname}${location.search || "?view=monitors"}`)}>「全部商品」</Link>中查看。</> : view === "research" ? <>基于<Link to={contextHref(id, `/projects/${id}?view=products`, `${location.pathname}${location.search || "?view=research"}`)}>「全部商品」</Link>与当前选购目标开展研究，也可针对指定商品或问题深入分析。</> : pageDescriptions[view as keyof typeof pageDescriptions]}</p>
+                <p className="sp-page-description">{view === "monitors" ? <>{t("管理搜索与采集计划，查看运行状态；采集到的商品可在")}<Link to={contextHref(id, `/projects/${id}?view=products`, `${location.pathname}${location.search || "?view=monitors"}`)}>{t("「全部商品」")}</Link>{t("中查看。")}</> : view === "research" ? <>{t("基于")}<Link to={contextHref(id, `/projects/${id}?view=products`, `${location.pathname}${location.search || "?view=research"}`)}>{t("「全部商品」")}</Link>{t("与当前选购目标开展研究，也可针对指定商品或问题深入分析。")}</> : pageDescriptions[view as keyof typeof pageDescriptions]}</p>
               </div>
               <div className="sp-actions">
-                {view === "research" ? <AgentButton className="sp-primary" scope={{ ...defaultAgentScope(data, "research"), question: "深入研究这些商品，请重点关注：" }}><Plus size={15} />新建研究任务</AgentButton> : null}
+                {view === "research" ? <AgentButton className="sp-primary" scope={{ ...defaultAgentScope(data, "research"), question: "深入研究这些商品，请重点关注：" }}><Plus size={15} />{t("新建研究任务")}</AgentButton> : null}
                 {view === "monitors" ? <button
                   className="sp-primary sp-new-monitor-action"
                   onClick={() => setMonitorDraft(true)}
                 >
                   <Plus size={15} />
-                  新建监控
-                </button> : null}
+                  {t("新建监控")}</button> : null}
               </div>
             </div>
             {project.isRefetchError ? (
               <p className="sp-error" role="status">
-                连接已中断，显示上次成功的数据；正在重试。
-              </p>
+                {t("连接已中断，显示上次成功的数据；正在重试。")}</p>
             ) : null}
             {error ? (
               <p className="sp-error" role="alert">
-                {error}
+                {uiText(error)}
               </p>
             ) : null}
             <ContextReturnLink project={id} />
-            {data.region_preference?.legacy_unverified ? <aside className="sp-muted" role="note"><p>历史地区偏好「{data.region_preference.legacy_city}」待确认。{data.report ? "旧报告中的地区相关结论需复核。" : null}</p><details className="sp-copy-help"><summary>地区来源与调整</summary><p>历史城市「{data.region_preference.legacy_city}」的来源待确认，记录已保留，不据此优先推荐同城商品。{data.report ? "旧报告可能受旧版地区排序影响，请核对地区相关结论；需要调整时可确认选购条件或手动研究。" : "可在调整选购条件中明确地区要求。"}</p></details></aside> : null}
+            {data.region_preference?.legacy_unverified ? <aside className="sp-muted" role="note"><p>{t("历史地区偏好「")}{data.region_preference.legacy_city}{t("」待确认。")}{data.report ? t("旧报告中的地区相关结论需复核。") : null}</p><details className="sp-copy-help"><summary>{t("地区来源与调整")}</summary><p>{t("历史城市「")}{data.region_preference.legacy_city}{t("」的来源待确认，记录已保留，不据此优先推荐同城商品。")}{data.report ? t("旧报告可能受旧版地区排序影响，请核对地区相关结论；需要调整时可确认选购条件或手动研究。") : t("可在调整选购条件中明确地区要求。")}</p></details></aside> : null}
 
             {view === "overview" ? (
               <Overview
@@ -342,8 +339,8 @@ export function ProjectWorkspace() {
       {params.get("runtime") === "1" ? <WorkspaceRuntime tasks={tasks.data} close={() => { const next = new URLSearchParams(params); next.delete("runtime"); setParams(next, { replace: true }); requestAnimationFrame(() => document.querySelector<HTMLElement>(".sp-runtime-entry")?.focus()); }} /> : null}
       {listing !== undefined ? (
         <ResponsiveDrawer
-          title="商品与卖家证据"
-          triggerLabel="查看选中商品"
+          title={t("商品与卖家证据")}
+          triggerLabel={t("查看选中商品")}
           open
           onOpenChange={(open) => {
             if (!open) setListing(undefined);
@@ -353,11 +350,11 @@ export function ProjectWorkspace() {
             <Investigations id={id} listing={listing} />
             {data ? <EvidenceChanges data={data} listing={listing} /> : null}
             {evidence.isLoading ? (
-              <p>加载证据…</p>
+              <p>{t("加载证据…")}</p>
             ) : evidence.error ? (
               <p role="alert">
                 {evidence.error.message}
-                <button onClick={() => evidence.refetch()}>重试</button>
+                <button onClick={() => evidence.refetch()}>{t("重试")}</button>
               </p>
             ) : evidence.data ? (
               <>
@@ -369,7 +366,7 @@ export function ProjectWorkspace() {
       ) : null}
     </GoalContinuityProvider></ProjectAgentProvider>
       {/* Keep the creation drawer outside the project-keyed Agent context. */}
-      {newProject || showMonitorCreator ? <Modal title={newProject ? "新建选购项目" : "新建监控任务"} close={closeCreation} bodyTitle={false} stage={newProject ? "project" : "monitor"}>
+      {newProject || showMonitorCreator ? <Modal title={newProject ? t("新建选购项目") : t("新建监控任务")} close={closeCreation} bodyTitle={false} stage={newProject ? "project" : "monitor"}>
         <div className="sp-creation-stage" key={newProject ? "project" : "monitor"}>
           {newProject ? (
             <ProjectCreator

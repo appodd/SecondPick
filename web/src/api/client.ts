@@ -15,25 +15,40 @@ import type {
 } from "./types";
 import { conversationClient } from "./conversationClient";
 import { checksClient } from "./checksClient";
+import { t } from "../i18n";
 
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
+  readonly messageKey?: string;
+  readonly messageValues: readonly unknown[];
 
   constructor({
     status,
     code,
     message,
+    messageKey,
+    messageValues = [],
   }: {
     status: number;
     code: string;
     message: string;
+    messageKey?: string;
+    messageValues?: readonly unknown[];
   }) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+    this.messageKey = messageKey;
+    this.messageValues = messageValues;
   }
+}
+
+// Localize application defaults at render time; retain original server details.
+export function displayApiError(error: unknown): string {
+  if (error instanceof ApiError && error.messageKey) return t(error.messageKey, error.messageValues);
+  return error instanceof Error ? error.message : String(error);
 }
 
 export async function request<T>(path: string, init?: RequestInit, allowNull = false): Promise<T> {
@@ -56,6 +71,7 @@ export async function request<T>(path: string, init?: RequestInit, allowNull = f
           status: response.status,
           code: "http_error",
           message: "Request failed.",
+          messageKey: "请求失败。",
         });
       }
       throw invalidResponse("API");
@@ -68,6 +84,7 @@ export async function request<T>(path: string, init?: RequestInit, allowNull = f
       status: response.status,
       code: envelope.error?.code ?? "http_error",
       message: envelope.error?.message ?? "Request failed.",
+      messageKey: envelope.error?.message ? undefined : "请求失败。",
     });
   }
 
@@ -82,6 +99,8 @@ function invalidResponse(resource: string) {
     status: 200,
     code: "invalid_response",
     message: `${resource} response is incomplete.`,
+    messageKey: "{0} 响应不完整。",
+    messageValues: [resource],
   });
 }
 

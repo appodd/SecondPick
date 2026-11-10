@@ -1,3 +1,4 @@
+import { t, useLocale } from "../../i18n";
 import { useEffect, useState, type FormEvent } from "react";
 import { Save } from "lucide-react";
 
@@ -12,6 +13,7 @@ export function ResearchPreferences({
   settings,
   onSave,
 }: ResearchPreferencesProps) {
+  useLocale();
   const [defaultCity, setDefaultCity] = useState(settings.default_city ?? "");
   const [allowOcr, setAllowOcr] = useState(settings.allow_ocr);
   const [preferredView, setPreferredView] = useState(settings.preferred_view);
@@ -42,20 +44,20 @@ export function ResearchPreferences({
   return (
     <form className="preferences-form" onSubmit={handleSubmit}>
       <label>
-        <span>默认城市（旧工具兼容配置）</span>
+        <span>{t("默认城市（旧工具兼容配置）")}</span>
         <input
-          aria-label="默认城市"
+          aria-label={t("默认城市")}
           value={defaultCity}
           onChange={(event) => setDefaultCity(event.target.value)}
         />
       </label>
-      <p>不代表项目交易地区偏好，也不限定监控采集地区。地区要求请在项目选购条件中明确确认。</p>
+      <p>{t("不代表项目交易地区偏好，也不限定监控采集地区。地区要求请在项目选购条件中明确确认。")}</p>
 
       <fieldset>
-        <legend>默认平台</legend>
+        <legend>{t("默认平台")}</legend>
         <label className="checkbox-row">
           <input type="checkbox" checked disabled />
-          <span>闲鱼</span>
+          <span>{t("闲鱼")}</span>
         </label>
       </fieldset>
 
@@ -65,29 +67,29 @@ export function ResearchPreferences({
           checked={allowOcr}
           onChange={(event) => setAllowOcr(event.target.checked)}
         />
-        <span>允许本地 OCR</span>
+        <span>{t("允许本地 OCR")}</span>
       </label>
 
       <label>
-        <span>默认视图</span>
+        <span>{t("默认视图")}</span>
         <select
           value={preferredView}
           onChange={(event) =>
             setPreferredView(event.target.value as "research" | "debug")
           }
         >
-          <option value="research">研究视图</option>
-          <option value="debug">调试视图</option>
+          <option value="research">{t("研究视图")}</option>
+          <option value="debug">{t("调试视图")}</option>
         </select>
       </label>
 
       <div className="settings-save-row">
         <button className="primary-button" type="submit" disabled={saveState === "saving"}>
           <Save aria-hidden="true" size={15} />
-          {saveState === "saving" ? "保存中..." : "保存偏好"}
+          {saveState === "saving" ? t("保存中...") : t("保存偏好")}
         </button>
-        {saveState === "saved" ? <span role="status">已保存</span> : null}
-        {saveState === "error" ? <span className="scoped-error" role="status">保存失败</span> : null}
+        {saveState === "saved" ? <span role="status">{t("已保存")}</span> : null}
+        {saveState === "error" ? <span className="scoped-error" role="status">{t("保存失败")}</span> : null}
       </div>
     </form>
   );

@@ -1,0 +1,5 @@
+.sp-language{display:inline-flex;align-items:center;gap:6px;margin-left:auto;font-size:12px;color:var(--text-muted,#64748b);flex-shrink:0}
+.sp-language select{font:inherit;color:inherit;background:var(--surface,#fff);border:1px solid var(--border,#dce3ee);border-radius:8px;padding:6px 8px;max-width:140px}
+html[lang="en"] .sp-side nav button,html[lang="en"] .sp-side nav a{white-space:normal;line-height:1.4;min-height:40px}
+html[lang="en"] button{overflow-wrap:break-word}
+html[lang="en"] .sp-content h1{overflow-wrap:anywhere}

@@ -1,3 +1,4 @@
+import { uiText, t, useLocale } from '../../i18n';
 import {
   useEffect,
   useId,
@@ -38,6 +39,7 @@ export function ResponsiveDrawer({
   onOpenChange,
   footer,
 }: ResponsiveDrawerProps) {
+  useLocale();
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const open = controlledOpen ?? uncontrolledOpen;
   const titleId = useId();
@@ -169,12 +171,12 @@ export function ResponsiveDrawer({
             onKeyDown={handleKeyDown}
           >
             <header className="responsive-drawer__header">
-              <h2 id={titleId}>{title}</h2>
+              <h2 id={titleId}>{uiText(title)}</h2>
               <button
                 className="icon-button"
                 type="button"
-                aria-label={`关闭${title}`}
-                title={`关闭${title}`}
+                aria-label={t("关闭{0}", [title])}
+                title={t("关闭{0}", [title])}
                 onClick={closeDrawer}
               >
                 <X aria-hidden="true" size={18} />

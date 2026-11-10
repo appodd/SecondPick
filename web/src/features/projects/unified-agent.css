@@ -1,4 +1,6 @@
-.ua-floating{position:fixed;right:24px;bottom:24px;z-index:75;display:flex;align-items:center;gap:7px;border:0!important;border-radius:999px!important;padding:14px 17px!important;background:#315dfa!important;color:white!important;box-shadow:0 5px 20px #315dfa40;font-weight:650}
+.sp-global-tools{display:flex;align-items:center;gap:12px;margin-left:auto;flex-shrink:0}
+.sp-shell .sp-top .ua-floating:hover{background:#2448d5}
+.ua-floating{display:flex;align-items:center;gap:7px;border:0!important;border-radius:999px!important;padding:8px 13px!important;background:#315dfa!important;color:white!important;box-shadow:0 3px 12px #315dfa25;font-weight:650;flex-shrink:0}
 .ua-floating[hidden],.ua-dock[hidden]{display:none!important}
 .ua-dock{position:fixed;right:0;top:60px;bottom:0;width:440px;z-index:70;background:#fff;border-left:1px solid #e3eaf2;box-shadow:-8px 0 30px #192b4910;display:flex;flex-direction:column;box-sizing:border-box}
 .ua-dock-header{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid #e3eaf2;flex-shrink:0}
@@ -15,4 +17,4 @@
 .ua-open-questions{margin-top:18px;padding-top:12px;border-top:1px solid #e5ebf4}.ua-open-questions li{font-size:13px;line-height:1.8;margin:7px 0}.sp-research-answer details>summary,.ua-research-scheduling>summary{cursor:pointer;color:#64748b;font-size:12px}
 .ua-investigations{margin:12px 0;padding:16px 20px;background:#fff;border:1px solid #e5ebf4;border-radius:12px}.ua-investigations>summary{cursor:pointer;font-size:13px;color:#526581}.ua-investigations[open]>summary{margin-bottom:14px}
 @media(min-width:1200px){.sp-shell:has(.ua-dock:not([hidden])){grid-template-columns:242px minmax(0,1fr) 440px}.sp-shell:has(.ua-dock:not([hidden])) .sp-main{grid-column:2;padding-left:24px;padding-right:24px}}
-@media(max-width:600px){.ua-dock{top:0;width:100%;z-index:85}.ua-session{padding:12px}.ua-user{margin-left:12px}.ua-assistant{margin-right:0}.ua-floating{right:16px;bottom:18px}.ua-project small{-webkit-line-clamp:1}}
+@media(max-width:600px){.ua-dock{top:0;width:100%;z-index:85}.ua-session{padding:12px}.ua-user{margin-left:12px}.ua-assistant{margin-right:0}.ua-project small{-webkit-line-clamp:1}.sp-global-tools{gap:6px}}
