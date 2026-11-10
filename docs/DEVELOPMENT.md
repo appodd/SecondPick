@@ -47,6 +47,10 @@ python devtools/release_audit.py HEAD
 
 普通 `shopping-agent-web` 优先读取 `config/monitor.local.toml`，不存在时回退 `config/default.toml`；显式 `--config` 优先且路径必须存在。调试和测试应继续明确传入隔离配置，避免误用用户安装。
 
+长期运行可用 `shopping-agent-web start`，通过当前用户的独立监督进程托管；`status` 检查，`stop` 正常关闭。Windows 启动显式使用 detached/breakaway，禁止时明确报错，不依赖 Agent 临时命令会话。未增加系统服务、登录启动项或自动重启策略。前台命令不变。持久化生命周期及脱敏输出位于数据库旁 `.workbench/` 目录，记录真实服务 PID、版本、配置、子进程退出、调度结算和心跳；日志轮转及使用边界见[使用指南](user-guide.md#工作台长期运行与关闭)。
+
+托管与生命周期测试为 `tests/test_workbench_host.py`、`tests/test_workbench_lifecycle.py`，使用临时数据库、独立本机端口及模拟 worker；其中 Windows Job Object 测试模拟启动终端被关闭、主服务被强制终止，不能针对真实安装执行。服务重启后暂停监控、登录改为 unknown、人工确认恢复的策略保持不变。
+
 Windows 后端测试使用 `PYTHONUTF8=1`，使测试及子进程生成的 UTF-8 文件按相同编码读写。少量历史验收测试仅在对应本地材料存在时运行；这些真实材料不随公开源码分发，缺失时会明确跳过，合成数据回归仍照常执行。
 
 锁文件仅供完整后端回归使用，包含可选视觉测试依赖和 pytest-xdist，不改变用户的基础安装依赖。其他平台可按 `pyproject.toml` 安装测试扩展后单独验证。切换源码目录时注意 editable 安装的导入位置；独立候选须在自己的环境安装，不能只切换工作目录就假定已加载候选源码。
@@ -124,6 +128,14 @@ npm --prefix web run dev
 CLI 调试和真实回放可能向模型服务发送提示与选定证据，输出还可能包含原始返回、会话信息及本机路径。使用合成输入，遵循[隐私边界](PRIVACY.md)，不要提交原始输出、凭据或含个人数据的报告。回放的自动检查通过也不等于模型质量已完成人工验收。
 
 另有 `devtools/readme_screenshots.mjs` 使用合成 API 响应生成素材，输出在 `docs/images/`，`--tour` 还会使用本地 `data/artifacts/` 中的临时帧目录。它会写入图片，不应作为默认安装检查；操作见[素材说明](images/README.md)。
+
+## 前端界面语言
+
+`web/src/i18n/` 统一管理简体中文与英文界面，默认简体中文。语言偏好仅保存在浏览器 `secondpick:ui-language:v1`，不写入后端。组件通过 `useLocale()` 订阅切换，使用 `t()` 翻译界面文案；字典以中文原文为共同 Key，英文位于 `en.json`。带变量的文案使用 `{0}` 等占位符，动态值保持原样。仅展示用途的常量标签表可以使用 `ui()`，不要对领域对象或请求参数使用它。
+
+商品标题、卖家原文、用户输入、研究报告和 Agent 回答不经过翻译。不要将翻译结果存入表单、业务状态或 API 参数，也不要使用语言作为组件 Key 触发重新挂载。界面语言不决定 Agent 回答语言。
+
+`npm --prefix web test -- src/i18n/i18n.test.tsx` 检查字典、占位符、显式文案 Key 及数据边界；构建后运行 `npm --prefix web run test:e2e -- i18n.spec.ts` 检查桌面 Chromium 的五个页面、语言持久化、IME 和表单上下文。浏览器测试使用隔离数据库与模拟响应。
 
 ## 发布
 

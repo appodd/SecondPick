@@ -77,7 +77,8 @@ Let this program prepare the pinned engine, isolated dependencies, and browsers;
 I should not have to obtain or configure the external engine manually.
 For an existing installation, stop the workspace normally within authorization and run
 the same preparation command in its original project environment. After success, run
-shopping-agent-web from the repository root; it automatically loads generated local configuration.
+shopping-agent-web start from the repository root and verify with shopping-agent-web status,
+so long-running operation does not depend on a temporary command session. Local configuration loads automatically.
 Preserve an existing explicit custom configuration, startup method, and data locations.
 Ask whether I want Basic collection or AI-enhanced mode. Basic collection needs no
 Codex CLI; prepare AI only when requested, and keep vision optional.
@@ -133,6 +134,8 @@ The preparation script fetches the pinned engine, creates its isolated environme
 The app's login browser and the isolated collection browser may use different Playwright versions. The preparation script installs the required Chromium for each; no separate browser installation is needed.
 
 Open [http://127.0.0.1:8765](http://127.0.0.1:8765) to enter onboarding.
+
+For long-running use, run `shopping-agent-web start`. A detached host runs as your current user, so closing the launcher terminal or browser tab does not stop the workbench. Use `shopping-agent-web status` to inspect it and `shopping-agent-web stop` to shut it down gracefully; plain `shopping-agent-web` remains a foreground command. Keep the same `--config` for custom installations. Rotating logs and the server exit code are stored beside the database in its `.workbench` directory (default: `data/shopping.workbench/`). See the [long-running guide (Chinese)](docs/user-guide.md#工作台长期运行与关闭).
 
 #### 2. Complete onboarding and log in to Xianyu
 

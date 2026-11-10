@@ -33,6 +33,7 @@ playwright-report/
 *.pem
 *.har
 *.service.lock
+*.workbench/
 config/*.local.*
 web/data/
 ref_data/*

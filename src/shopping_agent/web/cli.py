@@ -4,7 +4,7 @@ import argparse
 from collections.abc import Sequence
 from pathlib import Path
 
-import uvicorn
+import json
 
 from shopping_agent.web.app import create_app
 
@@ -14,6 +14,8 @@ LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Run the local research workbench.")
+    parser.add_argument('action', nargs='?', choices=('run', 'start', 'status', 'stop'), default='run',
+                        help='run in foreground, or manage a detached current-user workbench')
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--config", type=Path, default=None,
@@ -33,11 +35,18 @@ def main(argv: Sequence[str] | None = None) -> None:
         config_path = local if local.is_file() else Path('config/default.toml')
     elif not config_path.is_file():
         parser.error("--config file does not exist")
-    uvicorn.run(
-        create_app(config_path, args.settings),
-        host=args.host,
-        port=args.port,
-    )
+    if not 1 <= args.port <= 65535:
+        parser.error('--port must be between 1 and 65535')
+    args.config = config_path.resolve()
+    args.settings = args.settings.resolve()
+    from shopping_agent import workbench_host
+    if args.action == 'run':
+        raise SystemExit(workbench_host.serve(args))
+    try:
+        result = getattr(workbench_host, args.action)(args)
+    except (OSError, ValueError, RuntimeError) as exc:
+        parser.exit(1, f'{type(exc).__name__}: {exc}\n')
+    print(json.dumps(result, ensure_ascii=False))
 
 
 if __name__ == "__main__":

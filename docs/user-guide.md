@@ -8,6 +8,27 @@
 
 基础安装使用 `python -m pip install -e .`，随后运行 `python scripts/setup_monitor.py` 统一准备采集环境，再运行 `shopping-agent-web`。无需 Codex CLI 或视觉扩展。需要视觉分析时再安装 `python -m pip install -e ".[vision]"` 并配置模型；仅需商品图片缓存的解码校验时可单独安装 `python -m pip install "Pillow>=10.0.0"`，不需要视觉模型。
 
+## 工作台长期运行与关闭
+
+在原项目目录激活应用虚拟环境后运行：
+
+```powershell
+shopping-agent-web start
+shopping-agent-web status
+# 需要关闭时执行，不要与 start 连续运行：
+shopping-agent-web stop
+```
+
+`start` 使用当前用户的独立后台监督进程；Windows 下会脱离启动终端的控制台和 Job Object，因此关闭终端或网页不等于关闭工作台。没有创建 Windows 服务、计划任务或开机启动项，不需要管理员权限，也不切换账号、浏览器配置或 DPAPI 身份。受限终端若禁止进程脱离，会明确失败，不静默退回临时会话；可在普通用户 PowerShell 中重新执行。前台开发仍使用 `shopping-agent-web`，按 Ctrl+C 正常关闭。
+
+重复 `start` 会报告已有托管实例；端口已被其他程序占用时拒绝启动，不终止占用者。同一数据库继续使用服务锁保护。已有前台实例须先正常关闭，才能切换为后台托管；`stop` 只请求本配置对应的托管实例退出，不按 PID 强杀其他进程。正在采集时，正常关闭会请求停止并等待 worker 清理；若等待超时，命令会说明仍在关闭，不强制杀进程。
+
+自定义安装的管理命令都应沿用原配置，例如 `shopping-agent-web start --config config/my-install.local.toml`，`status` 和 `stop` 同理。配置选择优先级不变；不会覆盖已有配置或登录资料。
+
+默认诊断目录是 `data/shopping.workbench/`，随数据库路径变化。`service.jsonl` 记录服务、worker、调度器及每 15 秒心跳；`supervisor.jsonl` 记录监督进程和服务退出码；`console.jsonl` 保存脱敏输出；`bootstrap.jsonl` 保存诊断初始化前的输出。各日志以 2 MiB 轮转，保留 3 份历史文件。`state.json` 保存托管状态，不能只凭旧 PID 或 `ready` 字段判断服务在线，应运行 `status` 查看当前所有权和进程状态。日志不记录凭据，异常只保留类型及栈位置，不保存原始异常消息；分享前仍应检查本机路径等个人信息。
+
+监督进程记录异常退出，**不会自动重启服务、自动重试采集或补跑逾期任务**。工作台重新启动后，原 waiting/running 监控仍转为 paused，登录状态仍需要人工重新验证，再明确恢复原监控；无需另建执行窗口。机器关机、用户注销、监督进程自身被强制终止或存储不可用时，不能保证最后一条日志可写入，也不提供跨注销运行保证。
+
 ## 首次配置
 
 全新数据目录没有选购项目或商品。先在使用引导选择使用模式，再检查运行环境，完成后进入选购项目创建：

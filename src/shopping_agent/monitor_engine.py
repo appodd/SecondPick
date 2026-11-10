@@ -21,6 +21,7 @@ from shopping_agent.monitor_diagnostics import MonitorDiagnostics, retention_sta
 from shopping_agent.browser.monitor_auth import load_monitor_login
 from shopping_agent.goofish_browser import CredentialError, collection_environment
 from shopping_agent.monitor_logs import ConsoleLog
+from shopping_agent.workbench_lifecycle import emit as lifecycle_event
 
 SUPPORTED_REVISION = "f85d140b6b45029d9a0925feb96dad733b41396d"
 ERRORS = {"login_required", "verification_required", "engine_failed", "engine_dependencies_missing", "engine_save_failed",
@@ -85,7 +86,7 @@ def terminate_tree(process):
     process.wait(timeout=15)
 
 
-def run_process(command, *, cwd, env, stop, timeout, on_tick=None, input_data=None, output_log=None):
+def run_process(command, *, cwd, env, stop, timeout, on_tick=None, input_data=None, output_log=None, lifecycle_context=None):
     if stop.is_set():
         raise EngineError("cancelled")
     kwargs = ({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt"
@@ -93,6 +94,7 @@ def run_process(command, *, cwd, env, stop, timeout, on_tick=None, input_data=No
     with subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.PIPE if input_data is not None else subprocess.DEVNULL,
                           stdout=subprocess.PIPE if output_log else subprocess.DEVNULL,
                           stderr=subprocess.STDOUT if output_log else subprocess.DEVNULL, bufsize=0, **kwargs) as process:
+        lifecycle_event('worker_spawned', child_pid=process.pid, main_alive=True, **(lifecycle_context or {}))
         started = time.monotonic()
         next_tick = started
         close_job = None
@@ -133,6 +135,8 @@ def run_process(command, *, cwd, env, stop, timeout, on_tick=None, input_data=No
                     writer.join(timeout=2)
                 if reader:
                     reader.join(timeout=2)
+                lifecycle_event('worker_exited', child_pid=process.pid, returncode=process.returncode,
+                                stop_requested=stop.is_set(), main_alive=True, **(lifecycle_context or {}))
 
 
 class GoofishEngine:
@@ -287,7 +291,8 @@ class GoofishEngine:
             run_process([str(cfg.python.resolve()) if cfg.python else sys.executable,
                          str(Path(__file__).with_name("goofish_worker.py").resolve()), str(root), str(directory)],
                         cwd=directory, env=env, stop=stop, timeout=cfg.timeout_seconds, on_tick=sync,
-                        input_data=credential_payload, output_log=console)
+                        input_data=credential_payload, output_log=console,
+                        lifecycle_context=dict(task_id=monitor['task_id'], monitor_id=monitor['id'], round_id=round_id))
             with outcome.open("rb") as stream:
                 payload = stream.read(4097)
             if len(payload) > 4096:

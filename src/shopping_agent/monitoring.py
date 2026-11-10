@@ -166,6 +166,8 @@ class MonitorCoordinator:
         if self.thread is None:
             self.thread = threading.Thread(target=self._loop, daemon=True, name="shopping-monitor")
             self.thread.start()
+            from shopping_agent.workbench_lifecycle import emit
+            emit('scheduler_started', scheduler_alive=True)
 
     def _loop(self):
         while not self.closed.is_set():
@@ -212,6 +214,14 @@ class MonitorCoordinator:
                     if self.closed.is_set():
                         self.store.control(monitor["task_id"], monitor["id"], "pause")
                     self.store.finish(monitor["id"], result)
+                    from shopping_agent.workbench_lifecycle import emit
+                    try:
+                        settled = next(m for m in self.store.list(monitor['task_id']) if m['id'] == monitor['id'])
+                        emit('monitor_settled', monitor_id=monitor['id'], task_id=monitor['task_id'],
+                             state=settled['state'], next_run_at=settled['next_run_at'], rounds=settled['rounds'],
+                             error_code=result.get('error_code'), main_alive=True)
+                    except (sqlite3.Error, StopIteration):
+                        pass
                     break
                 except sqlite3.OperationalError as exc:
                     if not _database_busy(exc):
@@ -221,8 +231,11 @@ class MonitorCoordinator:
                     threading.Event().wait(self.poll_interval)
 
     def shutdown(self):
+        from shopping_agent.workbench_lifecycle import emit
+        emit('scheduler_stop_requested')
         self.closed.set()
         if self.thread is not None:
             self.thread.join(timeout=55)
             if self.thread.is_alive():
                 raise RuntimeError("监控进程尚未完成清理。")
+        emit('scheduler_stopped', scheduler_alive=False)

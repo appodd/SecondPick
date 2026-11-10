@@ -28,7 +28,8 @@
 首次安装使用 Python 3.12 创建项目环境并安装应用，再运行 python scripts/setup_monitor.py。
 由统一程序获取固定版本引擎、准备独立 Python 依赖、应用登录与采集浏览器，
 执行环境检查并生成启动配置，不让用户手动 clone 外部引擎、checkout 或拼接独立环境。
-准备成功后在仓库根目录运行 shopping-agent-web，默认自动读取本地监控配置；
+准备成功后在仓库根目录运行 shopping-agent-web start，用 shopping-agent-web status 核对托管状态；
+不要把长期运行的服务仅留在临时命令会话中。默认自动读取本地监控配置。
 已有显式自定义配置时先核对原启动方式和数据位置，不擅自切换。
 不要同时启动多个实例操作同一数据库，也不要将服务绑定到公网。
 
@@ -71,7 +72,7 @@
 
 按文档更新代码和必要依赖，沿用用户的基础或 AI 增强模式，不额外启用研究。
 在已正常停止相关服务的原项目环境运行 python scripts/setup_monitor.py，统一准备或修复采集依赖。
-默认安装随后运行 shopping-agent-web，无需手动拼接 --config；自定义安装按原实际配置
+默认安装随后运行 shopping-agent-web start，并用 shopping-agent-web status 核对，无需手动拼接 --config；自定义安装按原实际配置
 使用准备程序的 --config 并保留显式启动方式。只读诊断可用 python scripts/setup_monitor.py --check-only。
 自定义安装的只读诊断也需带上原 --config 路径。
 已有引擎版本冲突、修改或未知目录时，保留现场并按程序提示处理，不强制 checkout 或覆盖。
@@ -138,8 +139,9 @@ project environment and install the app, then run python scripts/setup_monitor.p
 Let that program fetch the pinned engine, prepare isolated Python dependencies and both
 login and collection browsers, check the environment, and generate startup configuration.
 Do not make the user manually clone or check out the external engine or assemble its environment.
-After success, run shopping-agent-web from the repository root; generated local monitoring
-configuration is loaded automatically. Preserve existing explicit custom configuration,
+After success, run shopping-agent-web start from the repository root and verify with
+shopping-agent-web status; do not leave long-running operation dependent on a temporary command session.
+Generated local monitoring configuration is loaded automatically. Preserve existing explicit custom configuration,
 startup methods, and data locations rather than switching them silently.
 Do not run multiple instances against one database or expose the service publicly.
 
