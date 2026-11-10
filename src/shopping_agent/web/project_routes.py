@@ -277,11 +277,11 @@ def register_project_routes(app: FastAPI):
             'duration_seconds(60到86400),interval_seconds(至少60),max_pages(1到50),max_items(1到1000),collect_seller_profiles(false)。'
             '30分钟表示限时窗口，不是间隔；间隔未指定用1800秒；默认3页50件。关键词只包含明确搜索目标，不把最好/优先等偏好变硬过滤。'
             '不执行采集，不改变现有监控。用户要求：'+body.goal)
-        query = store._request(task_id, [], prompt)
+        query = store._request(task_id, [], prompt).model_copy(update={'phase':'monitor_draft'})
         try:
             result = runtime.run(query, run_id=(1 << 61)+int.from_bytes(__import__('os').urandom(6),'big'), stage_callback=lambda stage: None)
             if not isinstance(result, AnswerResult):
-                raise ValueError('模型未返回草案')
+                raise ValueError('模型未返回监控配置草案，请重试或继续手动填写')
             draft = WindowInput.model_validate({**json.loads(result.content), 'confirmed':True})
             return draft.model_dump(exclude={'confirmed','request_key'})
         except Exception as exc:

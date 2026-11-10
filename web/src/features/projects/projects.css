@@ -631,7 +631,8 @@
 .sp-form h2 {
   font-size: 21px;
 }
-.sp-form > label {
+.sp-form > label,
+.sp-creation-stage > label {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -652,7 +653,8 @@
   min-height: 90px;
   resize: vertical;
 }
-.sp-form > label.sp-check {
+.sp-form > label.sp-check,
+.sp-creation-stage > label.sp-check {
   flex-direction: row;
   align-items: flex-start;
 }
@@ -836,6 +838,20 @@
 .sp-shell .responsive-drawer__header {
   border-color: #e3eaf2;
 }
+.sp-creation-stage { min-width: 0; animation: sp-creation-enter .2s ease-out; }
+.sp-project-created { position: sticky; top: 0; z-index: 1; display: flex; align-items: flex-start; gap: 10px; margin-bottom: 18px; padding: 13px 14px; border: 1px solid #cfeedd; border-radius: 11px; background: #ecf9f1; color: #176b45; overflow-wrap: anywhere; }
+.sp-project-created-icon { display: grid; place-items: center; flex: 0 0 24px; height: 24px; border-radius: 50%; background: #d5f3e2; color: #15945b; }
+.sp-project-created strong { font-size: 13px; }
+.sp-form .sp-project-created p { margin: 3px 0 0; color: #4e8068; font-size: 12px; line-height: 1.6; }
+.sp-creation-steps { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin: 0 0 18px; padding: 0; list-style: none; font-size: 12px; color: #315dfa; }
+.sp-creation-steps li { display: flex; align-items: center; gap: 6px; }
+.sp-creation-steps li > span { display: grid; place-items: center; width: 21px; height: 21px; border: 1px solid #b9c9ff; border-radius: 50%; background: #eef2ff; font-size: 11px; }
+.sp-creation-steps .done { color: #238557; }
+.sp-creation-steps .done > span { border-color: #bde6ce; background: #eaf8ef; }
+.sp-form .sp-monitor-project-context { padding: 9px 11px; border: 1px solid #e7ecf4; border-radius: 9px; background: #fafbfe; overflow-wrap: anywhere; }
+.sp-monitor-project-context strong { color: #34445e; }
+@keyframes sp-creation-enter { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) { .sp-creation-stage { animation: none; } }
 .sp-mobile-project {
   display: none;
 }

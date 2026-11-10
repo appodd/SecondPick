@@ -88,6 +88,18 @@ it("ignores a response after the drawer is unmounted", async () => {
   expect(created).not.toHaveBeenCalled(); expect(projectApi.create).not.toHaveBeenCalled();
 });
 
+it("does not reopen monitor configuration after closing a pending project creation", async () => {
+  let resolve!: (value: { id: number }) => void;
+  vi.mocked(projectApi.create).mockReturnValue(new Promise(done => { resolve = done; }));
+  const { unmount, created } = show();
+  fireEvent.change(screen.getByLabelText("项目名称"), { target: { value: "我的项目" } });
+  fireEvent.click(screen.getByRole("button", { name: "确认需求并配置监控" }));
+  expect(projectApi.create).toHaveBeenCalledTimes(1);
+  unmount();
+  await act(async () => resolve({ id: 21 }));
+  expect(created).not.toHaveBeenCalled();
+});
+
 it("reuses feedback for monitor drafts without overwriting intervening rule edits", async () => {
   let resolve!: (value: Awaited<ReturnType<typeof projectApi.monitorDraft>>) => void;
   vi.mocked(projectApi.monitorDraft).mockReturnValue(new Promise(done => { resolve = done; }));
@@ -96,6 +108,7 @@ it("reuses feedback for monitor drafts without overwriting intervening rule edit
   fireEvent.change(screen.getByLabelText("搜索关键词"), { target: { value: "手写关键词" } });
   await act(async () => resolve({ name: "AI 监控", keyword: "AI 关键词", mode: "once", duration_seconds: 1800, interval_seconds: 1800, max_pages: 3, max_items: 50, collect_seller_profiles: false }));
   expect(screen.getByLabelText("搜索关键词")).toHaveValue("手写关键词");
-  expect(screen.getByText("已保留你的最新编辑")).toBeVisible();
+  expect(screen.getByLabelText("监控名称")).toHaveValue("AI 监控");
+  expect(screen.getByText(/保留你修改的搜索关键词/)).toBeVisible();
   expect(saved).not.toHaveBeenCalled();
 });

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { Layers, Database, Bookmark, Radio, Activity } from "lucide-react";
 import type { ProjectCard, ProjectDraft } from "../../api/projectClient";
 import { ResponsiveDrawer } from "../../components/layout/ResponsiveDrawer";
@@ -92,13 +92,26 @@ export function Modal({
   close,
   bodyTitle = true,
   footer,
+  embedded = false,
+  stage,
 }: {
   title: string;
   children: ReactNode;
   close: () => void;
   bodyTitle?: boolean;
   footer?: ReactNode;
+  embedded?: boolean;
+  stage?: string;
 }) {
+  const body = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!stage || !body.current) return;
+    const content = body.current.closest<HTMLElement>(".responsive-drawer__content");
+    if (content) content.scrollTop = 0;
+    const heading = body.current.closest(".responsive-drawer")?.querySelector<HTMLElement>(".responsive-drawer__header h2");
+    if (heading) { heading.tabIndex = -1; heading.focus({ preventScroll: true }); }
+  }, [stage]);
+  if (embedded) return <>{children}</>;
   return (
     <ResponsiveDrawer
       title={title}
@@ -109,7 +122,7 @@ export function Modal({
         if (!open) close();
       }}
     >
-      <div className="sp-form">
+      <div className="sp-form" ref={body}>
         {bodyTitle ? <h2>{title}</h2> : null}
         {children}
       </div>

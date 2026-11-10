@@ -16,7 +16,7 @@ import { ResponsiveDrawer } from "../../components/layout/ResponsiveDrawer";
 import { SellerResearch } from "./SellerResearch";
 import { Investigations } from "./Investigations";
 import { EvidenceChanges } from "./EvidenceChanges";
-import { Panel, views, pageDescriptions } from "./projectUi";
+import { Modal, Panel, views, pageDescriptions } from "./projectUi";
 import { Overview } from "./Overview";
 import { Products } from "./Products";
 import { Shortlist } from "./Shortlist";
@@ -73,6 +73,7 @@ export function ProjectWorkspace() {
     }
   }, [params, setParams]);
   const [monitorDraft, setMonitorDraft] = useState(false);
+  const [createdProject, setCreatedProject] = useState<{ id: number; title: string; goal: string }>();
   const [mobileMenu, setMobileMenu] = useState(false);
   useEffect(() => { setMobileMenu(false); }, [location.pathname, view]);
   const [selected, setSelected] = useState<number[]>([]);
@@ -90,6 +91,7 @@ export function ProjectWorkspace() {
     setListing(undefined);
     setError("");
     setMonitorDraft(false);
+    setCreatedProject(current => current?.id === id ? current : undefined);
   }, [id]);
   function changeView(next: string) {
     if (isSettings) {
@@ -111,9 +113,22 @@ export function ProjectWorkspace() {
     }
   }
   const data = project.data;
+  // The successful create response is enough to open the next form. Do not
+  // uncover the previous page while list/overview queries catch up.
+  const monitorProject = createdProject && (monitorDraft || (params.get("setup") === "1" && createdProject.id === id))
+    ? createdProject : data?.project;
+  const showMonitorCreator = !newProject && !!monitorProject && (monitorDraft || params.get("setup") === "1");
+  function closeCreation() {
+    setNewProject(false);
+    setCreatedProject(undefined);
+    setMonitorDraft(false);
+    const next = new URLSearchParams(params);
+    next.delete("setup"); next.delete("draftGoal"); next.delete("draftKeyword");
+    setParams(next, { replace: true });
+  }
   useViewScrollRestoration(!!data || isSettings);
   return (
-    <StatusSnapshot observedAt={project.dataUpdatedAt} unavailable={project.isError || project.failureCount > 0 || project.fetchStatus === "paused"}><ProjectAgentProvider key={id > 0 ? String(id) : "home"} data={data} view={view} selected={selected}><GoalContinuityProvider data={data} unavailable={project.isError || project.failureCount > 0 || project.fetchStatus === "paused"}><div className={`sp-shell${isSettings ? " ss-shell" : ""}`}>
+    <StatusSnapshot observedAt={project.dataUpdatedAt} unavailable={project.isError || project.failureCount > 0 || project.fetchStatus === "paused"}><div className={`sp-shell${isSettings ? " ss-shell" : ""}`}><ProjectAgentProvider key={id > 0 ? String(id) : "home"} data={data} view={view} selected={selected}><GoalContinuityProvider data={data} unavailable={project.isError || project.failureCount > 0 || project.fetchStatus === "paused"}>
       <header className="sp-top">
         <Link className="sp-brand" to="/">
           <span>
@@ -192,6 +207,9 @@ export function ProjectWorkspace() {
       <main
         className={`sp-main ${isSettings ? "ss-main" : ""}`}
       >
+        {createdProject && !(monitorProject && (monitorDraft || params.get("setup") === "1")) ? (
+          <Panel className="sp-notice"><p role="status">选购项目已创建：{createdProject.title}</p></Panel>
+        ) : null}
         {isSettings ? <Outlet /> : null}
         {!projectId && !isSettings ? (
           <>
@@ -321,39 +339,6 @@ export function ProjectWorkspace() {
       </main>
       {data && !isSettings ? <GoalAdjustment data={data} hideTrigger /> : null}
       <SharedAgentPanel select={setListing} />
-      {newProject ? (
-        <ProjectCreator
-          close={() => setNewProject(false)}
-          created={async (newId, monitor) => {
-            setNewProject(false);
-            await queryClient.invalidateQueries({
-              queryKey: ["projects", "list"],
-            });
-            navigate(
-              `/projects/${newId}${monitor ? "?view=monitors&setup=1" : ""}`,
-            );
-            setMonitorDraft(monitor);
-          }}
-        />
-      ) : null}
-      {data && (monitorDraft || params.get("setup") === "1") ? (
-        <MonitorCreator
-          id={id}
-          initialKeyword={params.get('draftKeyword') ?? undefined}
-          goal={params.get("draftGoal") ?? data.project.goal}
-          close={() => {
-            setMonitorDraft(false);
-            const next = new URLSearchParams(params); next.delete("setup"); next.delete("draftGoal"); next.delete('draftKeyword'); setParams(next, { replace: true });
-          }}
-          saved={async () => {
-            setMonitorDraft(false);
-            if (view !== "monitors") navigate(entryHref(id, `/projects/${id}?view=monitors`, `${location.pathname}${location.search || "?view=overview"}`));
-            else { const next = new URLSearchParams(params); next.delete("setup"); next.delete("draftGoal"); next.delete('draftKeyword'); setParams(next, { replace: true }); }
-            await queryClient.invalidateQueries({ queryKey: ["project", id] });
-            await queryClient.invalidateQueries({ queryKey: ["goal-monitors", id] });
-          }}
-        />
-      ) : null}
       {params.get("runtime") === "1" ? <WorkspaceRuntime tasks={tasks.data} close={() => { const next = new URLSearchParams(params); next.delete("runtime"); setParams(next, { replace: true }); requestAnimationFrame(() => document.querySelector<HTMLElement>(".sp-runtime-entry")?.focus()); }} /> : null}
       {listing !== undefined ? (
         <ResponsiveDrawer
@@ -382,6 +367,49 @@ export function ProjectWorkspace() {
           </div>
         </ResponsiveDrawer>
       ) : null}
-    </div></GoalContinuityProvider></ProjectAgentProvider></StatusSnapshot>
+    </GoalContinuityProvider></ProjectAgentProvider>
+      {/* Keep the creation drawer outside the project-keyed Agent context. */}
+      {newProject || showMonitorCreator ? <Modal title={newProject ? "新建选购项目" : "新建监控任务"} close={closeCreation} bodyTitle={false} stage={newProject ? "project" : "monitor"}>
+        <div className="sp-creation-stage" key={newProject ? "project" : "monitor"}>
+          {newProject ? (
+            <ProjectCreator
+              embedded
+              close={closeCreation}
+              created={async (newId, monitor, title, goal) => {
+                setCreatedProject({ id: newId, title, goal });
+                setNewProject(false);
+                navigate(
+                  `/projects/${newId}${monitor ? "?view=monitors&setup=1" : ""}`,
+                );
+                setMonitorDraft(monitor);
+                await queryClient.invalidateQueries({
+                  queryKey: ["projects", "list"],
+                });
+              }}
+            />
+          ) : null}
+          {showMonitorCreator && monitorProject ? (
+            <MonitorCreator
+              embedded
+              id={monitorProject.id}
+              projectTitle={monitorProject.title}
+              projectCreated={createdProject?.id === monitorProject.id}
+              initialKeyword={params.get('draftKeyword') ?? undefined}
+              goal={params.get("draftGoal") ?? monitorProject.goal}
+              goalFromProject={!params.has("draftGoal")}
+              close={closeCreation}
+              saved={async () => {
+                setCreatedProject(undefined);
+                setMonitorDraft(false);
+                if (view !== "monitors") navigate(entryHref(id, `/projects/${id}?view=monitors`, `${location.pathname}${location.search || "?view=overview"}`));
+                else { const next = new URLSearchParams(params); next.delete("setup"); next.delete("draftGoal"); next.delete('draftKeyword'); setParams(next, { replace: true }); }
+                await queryClient.invalidateQueries({ queryKey: ["project", id] });
+                await queryClient.invalidateQueries({ queryKey: ["goal-monitors", id] });
+              }}
+            />
+          ) : null}
+        </div>
+      </Modal> : null}
+    </div></StatusSnapshot>
   );
 }

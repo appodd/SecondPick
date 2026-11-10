@@ -11,6 +11,7 @@ import pytest
 from shopping_agent.config import AppConfig
 from shopping_agent.codex_runtime import (
     RESULT_SCHEMA_JSON,
+    MONITOR_DRAFT_SCHEMA_JSON,
     ActionRequestResult,
     AnswerResult,
     CodexCancelledError,
@@ -351,6 +352,7 @@ def test_run_uses_utf8_stdin_and_parses_only_last_message_file(
     assert '"content":"Prefer local pickup"' in observed["input"]
     assert "cannot execute collection" in observed["input"]
     assert observed["input"].endswith(RESULT_SCHEMA_JSON)
+    assert "--output-schema" not in observed["command"]
     assert observed["timeout"] == 300
     assert kwargs["text"] is True
     assert kwargs["encoding"] == "utf-8"
@@ -359,6 +361,52 @@ def test_run_uses_utf8_stdin_and_parses_only_last_message_file(
     assert runtime.take_telemetry(101) is None  # Usage capture remains opt-in.
     assert kwargs["stderr"] == subprocess.PIPE  # Bounded startup diagnostics are classified, never returned verbatim.
     assert stages == ["starting_codex", "analyzing_evidence", "preparing_answer"]
+
+
+@pytest.mark.parametrize("action_result", [False, True])
+def test_monitor_draft_uses_dedicated_schema_and_rejects_actions(runtime, monkeypatch, action_result):
+    observed = {}
+    payload = ({"type": "action_request", "summary": "Search first", "listing_ids": [],
+                "actions": ["search"], "risk": "Platform access", "search_query": "camera"}
+               if action_result else {"type": "answer", "candidate_ids": [], "content": json.dumps({
+                   "name": "Camera monitor", "keyword": "camera", "mode": "once", "duration_seconds": 1800,
+                   "interval_seconds": 1800, "max_pages": 3, "max_items": 50, "collect_seller_profiles": False})})
+
+    class FakeProcess:
+        pid = 123
+        returncode = 0
+
+        def communicate(self, input, timeout):
+            observed["prompt"] = input
+            command = observed["command"]
+            Path(command[command.index("-o") + 1]).write_text(json.dumps(payload), encoding="utf-8")
+            return None, None
+
+    def fake_popen(command, **kwargs):
+        observed["command"] = command
+        schema_path = Path(command[command.index("--output-schema") + 1])
+        observed["schema_path"] = schema_path
+        observed["schema"] = json.loads(schema_path.read_text("utf-8"))
+        return FakeProcess()
+
+    monkeypatch.setattr("shopping_agent.codex_runtime.subprocess.Popen", fake_popen)
+    request = build_request(runtime).model_copy(update={"phase": "monitor_draft", "candidates": (),
+        "evidence": (), "runs": (), "allowed_listing_ids": frozenset()})
+    if action_result:
+        with pytest.raises(InvalidCodexResult, match="monitor configuration draft"):
+            runtime.run(request, run_id=301)
+    else:
+        result = runtime.run(request, run_id=301)
+        assert isinstance(result, AnswerResult)
+        assert json.loads(result.content)["keyword"] == "camera"
+    assert observed["command"][2:4] == ["-s", "read-only"]
+    assert observed["schema"]["properties"]["type"]["enum"] == ["answer"]
+    assert observed["schema"]["properties"]["candidate_ids"]["maxItems"] == 0
+    assert observed["prompt"].endswith(MONITOR_DRAFT_SCHEMA_JSON)
+    assert "No listing evidence is needed" in observed["prompt"]
+    assert "If more evidence is needed, return an action_request" not in observed["prompt"]
+    assert not observed["schema_path"].exists()
+    assert runtime.cancel(301) is False
 
 
 def test_run_redacts_stderr_and_stdout_from_execution_failure(

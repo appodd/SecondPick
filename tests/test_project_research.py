@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from shopping_agent.config import AppConfig
-from shopping_agent.codex_runtime import CodexRuntime, AnswerResult
+from shopping_agent.codex_runtime import CodexRuntime, AnswerResult, ActionRequestResult
 from shopping_agent.db import connect, create_search_run, attach_run_to_task, upsert_listing, add_listing_snapshot
 from shopping_agent.monitoring import MonitorStore
 from shopping_agent.project_research import ProjectResearch
@@ -326,8 +326,10 @@ def test_ai_drafts_are_editable_payloads_without_creation_side_effects(tmp_path)
     runtime=Runtime()
     def run(query,**kwargs):
         if 'name,keyword,mode' in query.messages[-1].content:
+            assert query.phase == 'monitor_draft'
             content=dict(name='电脑监控',keyword='MacBook',mode='timed',duration_seconds=1800,interval_seconds=600,max_pages=3,max_items=50,collect_seller_profiles=False)
         else:
+            assert query.phase == 'chat'
             content=dict(title='电脑',goal='预算内找电脑',budget=7000,hard=['16GB'],soft=['个人闲置'])
         return AnswerResult(type='answer',content=json.dumps(content),candidate_ids=[])
     runtime.run=run
@@ -341,7 +343,42 @@ def test_ai_drafts_are_editable_payloads_without_creation_side_effects(tmp_path)
         task_id=created.json()['id']
         plan=client.post(f'/api/projects/{task_id}/monitor-drafts',json=dict(goal='监控MacBook30分钟'))
         assert plan.status_code==200 and plan.json()['duration_seconds']==1800
+        assert client.post(f'/api/projects/{task_id}/monitors',json=plan.json()).status_code==422
         assert client.get(f'/api/tasks/{task_id}/monitors').json()['items']==[]
+
+
+@pytest.mark.parametrize('failure', ['action_request', 'invalid_json', 'invalid_limits'])
+def test_monitor_draft_rejects_bad_results_without_starting_or_changing_anything(tmp_path, failure):
+    config = tmp_path/'config.toml'
+    config.write_text(f'database_path="{(tmp_path/"app.sqlite").as_posix()}"\n', encoding='utf-8')
+    app = create_app(config, tmp_path/'settings.json')
+    runtime = Runtime()
+    requests = []
+
+    def run(query, **kwargs):
+        requests.append(query)
+        if failure == 'action_request':
+            return ActionRequestResult(type='action_request', summary='Search first', listing_ids=[],
+                actions=['search'], risk='Platform access', search_query='camera')
+        content = 'not JSON' if failure == 'invalid_json' else json.dumps(dict(name='Draft', keyword='camera',
+            mode='once', duration_seconds=1800, interval_seconds=1800, max_pages=0, max_items=50,
+            collect_seller_profiles=False))
+        return AnswerResult(type='answer', content=content, candidate_ids=[])
+
+    runtime.run = run
+    app.state.codex_runtime = runtime
+    with TestClient(app, base_url='http://127.0.0.1') as client:
+        task_id = client.post('/api/projects', json={'title':'Camera', 'goal':'Find a camera'}).json()['id']
+        response = client.post(f'/api/projects/{task_id}/monitor-drafts', json={'goal':'Find a camera under 300'})
+        assert response.status_code == 502
+        assert len(requests) == 1  # No automatic paid retry or alternate action.
+        assert requests[0].phase == 'monitor_draft'
+        assert not requests[0].candidates and not requests[0].allowed_listing_ids
+        assert 'Find a camera under 300' in requests[0].messages[-1].content
+        assert client.get(f'/api/tasks/{task_id}/monitors').json()['items'] == []
+        overview = client.get(f'/api/projects/{task_id}/overview').json()
+        assert overview['project']['goal'] == 'Find a camera'
+        assert overview['studies'] == []
 
 
 def test_ongoing_window_continues_while_legacy_quota_is_unchanged(research):

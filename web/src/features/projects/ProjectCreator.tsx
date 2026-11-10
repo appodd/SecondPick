@@ -6,9 +6,11 @@ import { AiTaskFeedback, type AiFeedbackState } from "../../components/status/Ai
 export function ProjectCreator({
   close,
   created,
+  embedded = false,
 }: {
   close: () => void;
-  created: (id: number, monitor: boolean) => Promise<void>;
+  created: (id: number, monitor: boolean, title: string, goal: string) => Promise<void>;
+  embedded?: boolean;
 }) {
   const [requestKey] = useState(() => crypto.randomUUID());
   const [draft, setDraft] = useState<ProjectDraft>(emptyDraft);
@@ -68,7 +70,8 @@ export function ProjectCreator({
     setError("");
     try {
       const project = await projectApi.create(draft, requestKey);
-      await created(project.id, monitor);
+      if (!mounted.current) return;
+      await created(project.id, monitor, draft.title, draft.goal);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -77,7 +80,7 @@ export function ProjectCreator({
     }
   }
   return (
-    <Modal title="新建选购项目" close={close} bodyTitle={false}>
+    <Modal title="新建选购项目" close={close} bodyTitle={false} embedded={embedded}>
       <p>围绕一个购买目标，持续收集商品、比较候选并更新选购建议。</p>
       <label>
         选购目标

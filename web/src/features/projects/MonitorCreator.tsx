@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   projectApi,
   type WindowDraft,
@@ -6,6 +6,13 @@ import {
 } from "../../api/projectClient";
 import { Modal, Panel } from "./projectUi";
 import { AiTaskFeedback, type AiFeedbackState } from "../../components/status/AiTaskFeedback";
+import { Check } from "lucide-react";
+
+const draftFieldLabels: Record<keyof WindowDraft, string> = {
+  name: "监控名称", keyword: "搜索关键词", mode: "运行方式",
+  duration_seconds: "运行窗口", interval_seconds: "检查间隔",
+  max_pages: "搜索页数上限", max_items: "详情处理上限", collect_seller_profiles: "卖家主页采集",
+};
 
 export function MonitorCreator({
   id,
@@ -14,6 +21,10 @@ export function MonitorCreator({
   saved,
   existing,
   initialKeyword,
+  projectTitle,
+  projectCreated = false,
+  embedded = false,
+  goalFromProject = false,
 }: {
   id: number;
   goal: string;
@@ -21,6 +32,10 @@ export function MonitorCreator({
   saved: () => Promise<void>;
   existing?: WindowMonitor;
   initialKeyword?: string;
+  projectTitle?: string;
+  projectCreated?: boolean;
+  embedded?: boolean;
+  goalFromProject?: boolean;
 }) {
   const [requestKey] = useState(() => crypto.randomUUID());
   const [draft, commitDraft] = useState<WindowDraft>(
@@ -50,28 +65,45 @@ export function MonitorCreator({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [natural, setNatural] = useState(goal);
+  const naturalHelpId = useId();
   const [parseFeedback, setParseFeedback] = useState<{ state: AiFeedbackState; title: string; description: string }>();
-  const edits = useRef(0), parsing = useRef(false), saving = useRef(false), mounted = useRef(true);
+  const revisions = useRef<Record<keyof WindowDraft, number>>({ name: 0, keyword: 0, mode: 0, duration_seconds: 0, interval_seconds: 0, max_pages: 0, max_items: 0, collect_seller_profiles: 0 });
+  const currentDraft = useRef(draft), naturalRevision = useRef(0);
+  const parsing = useRef(false), saving = useRef(false), mounted = useRef(true);
   const nameInput = useRef<HTMLInputElement>(null);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  function setDraft(value: WindowDraft) { edits.current++; commitDraft(value); }
+  function edit<K extends keyof WindowDraft>(key: K, value: WindowDraft[K]) {
+    revisions.current[key]++;
+    currentDraft.current = { ...currentDraft.current, [key]: value };
+    commitDraft(currentDraft.current);
+  }
   async function parse() {
     if (parsing.current || busy || !natural.trim()) return;
     parsing.current = true;
-    const revision = edits.current;
+    const before = { ...revisions.current };
+    const sourceRevision = naturalRevision.current;
     setBusy(true);
     setError("");
     setParseFeedback({ state: "working", title: "AI 正在整理监控草案…", description: "正在将要求整理为可编辑规则，尚未保存或启动采集。" });
     try {
       const result = await projectApi.monitorDraft(id, natural);
       if (!mounted.current) return;
-      if (edits.current !== revision) {
-        setParseFeedback({ state: "notice", title: "已保留你的最新编辑", description: "生成期间表单已有修改，本次草案未自动填入。可继续手动编辑或重新生成。" });
+      if (naturalRevision.current !== sourceRevision) {
+        setParseFeedback({ state: "notice", title: "监控要求已修改，请重新生成", description: "本次结果基于之前提交的要求，未填入表单。你的最新输入和规则已保留。" });
         return;
       }
-      commitDraft(result);
+      const next = { ...currentDraft.current };
+      const protectedFields: string[] = [];
+      for (const key of Object.keys(draftFieldLabels) as (keyof WindowDraft)[]) {
+        if (revisions.current[key] === before[key]) Object.assign(next, { [key]: result[key] });
+        else protectedFields.push(draftFieldLabels[key]);
+      }
+      currentDraft.current = next;
+      commitDraft(next);
       setReview(false);
-      setParseFeedback({ state: "success", title: "监控草案已整理", description: "请检查下方规则，预览并明确确认后才会保存。" });
+      setParseFeedback({ state: "success", title: "监控草案已整理", description: protectedFields.length
+        ? `已填入未修改的字段，并保留你修改的${protectedFields.join("、")}。请检查下方规则，预览并明确确认后才会保存。`
+        : "请检查下方规则，预览并明确确认后才会保存。" });
     } catch (e) {
       if (mounted.current) setParseFeedback({ state: "error", title: "监控草案未生成", description: `${(e as Error).message}。可重试或继续手动填写。` });
     } finally {
@@ -99,7 +131,18 @@ export function MonitorCreator({
     }
   }
   return (
-    <Modal title="监控计划草案" close={close}>
+    <Modal title={existing ? "监控计划草案" : "新建监控任务"} close={close} bodyTitle={!!existing} embedded={embedded}>
+      {projectCreated ? <>
+        <div className="sp-project-created" role="status">
+          <span className="sp-project-created-icon" aria-hidden="true"><Check size={16} /></span>
+          <div><strong>选购项目已创建</strong><p>「{projectTitle ?? `项目 #${id}`}」已保存。现在为该项目配置首次商品监控。</p></div>
+        </div>
+        <ol className="sp-creation-steps" aria-label="创建流程">
+          <li className="done" aria-label="创建选购项目已完成"><span aria-hidden="true">✓</span>创建选购项目</li>
+          <li aria-current="step"><span aria-hidden="true">2</span>配置首次监控</li>
+        </ol>
+      </> : null}
+      <p className="sp-monitor-project-context">所属选购项目：<strong>{projectTitle ?? `项目 #${id}`}</strong></p>
       <p>
         项目目标：{goal}
         。生成草案会调用 AI；确认启动后才访问闲鱼。
@@ -108,9 +151,13 @@ export function MonitorCreator({
         自然语言监控要求
         <textarea
           value={natural}
-          onChange={(e) => { edits.current++; setNatural(e.target.value); }}
+          aria-describedby={naturalHelpId}
+          onChange={(e) => { naturalRevision.current++; setNatural(e.target.value); }}
         />
       </label>
+      <p id={naturalHelpId} className="sp-muted">{goalFromProject
+        ? "已根据选购项目目标自动填充，可按本次监控需要修改。"
+        : "已根据当前入口预填充，可按本次监控需要修改。"}修改仅用于本次监控草案，不影响项目目标或其他监控任务。</p>
       <button disabled={busy || !natural.trim()} onClick={parse}>
         AI 生成可编辑草案
       </button>
@@ -122,7 +169,7 @@ export function MonitorCreator({
           value={draft.name}
           onChange={(e) => {
             setReview(false);
-            setDraft({ ...draft, name: e.target.value });
+            edit("name", e.target.value);
           }}
         />
       </label>
@@ -132,7 +179,7 @@ export function MonitorCreator({
           value={draft.keyword}
           onChange={(e) => {
             setReview(false);
-            setDraft({ ...draft, keyword: e.target.value });
+            edit("keyword", e.target.value);
           }}
         />
       </label>
@@ -142,7 +189,7 @@ export function MonitorCreator({
           value={draft.mode}
           onChange={(e) => {
             setReview(false);
-            setDraft({ ...draft, mode: e.target.value as WindowDraft["mode"] });
+            edit("mode", e.target.value as WindowDraft["mode"]);
           }}
         >
           <option value="once">单次采集</option>
@@ -160,10 +207,7 @@ export function MonitorCreator({
             value={draft.duration_seconds / 60}
             onChange={(e) => {
               setReview(false);
-              setDraft({
-                ...draft,
-                duration_seconds: Number(e.target.value) * 60,
-              });
+              edit("duration_seconds", Number(e.target.value) * 60);
             }}
           />
         </label>
@@ -178,10 +222,7 @@ export function MonitorCreator({
             value={draft.interval_seconds / 60}
             onChange={(e) => {
               setReview(false);
-              setDraft({
-                ...draft,
-                interval_seconds: Number(e.target.value) * 60,
-              });
+              edit("interval_seconds", Number(e.target.value) * 60);
             }}
           />
         </label>
@@ -195,7 +236,7 @@ export function MonitorCreator({
           value={draft.max_pages}
           onChange={(e) => {
             setReview(false);
-            setDraft({ ...draft, max_pages: Number(e.target.value) });
+            edit("max_pages", Number(e.target.value));
           }}
         />
       </label>
@@ -208,7 +249,7 @@ export function MonitorCreator({
           value={draft.max_items}
           onChange={(e) => {
             setReview(false);
-            setDraft({ ...draft, max_items: Number(e.target.value) });
+            edit("max_items", Number(e.target.value));
           }}
         />
       </label>
@@ -218,7 +259,7 @@ export function MonitorCreator({
           checked={draft.collect_seller_profiles}
           onChange={(e) => {
             setReview(false);
-            setDraft({ ...draft, collect_seller_profiles: e.target.checked });
+            edit("collect_seller_profiles", e.target.checked);
           }}
         />
         允许采集公开卖家主页与发布记录

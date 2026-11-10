@@ -91,7 +91,7 @@ function MonitorPlanning({data}:{data:ProjectOverview}){
  const [target,setTarget]=useState(''),[editing,setEditing]=useState(false);
  const query=useQuery({queryKey:['project',data.project.id,'monitors'],queryFn:()=>projectApi.monitors(data.project.id)});
  const existing=query.data?.items.find(w=>String(w.monitor_id)===target);
- if(editing)return <MonitorCreator id={data.project.id} goal={agent.draft||data.project.goal} existing={existing} close={()=>agent.finishPlanning()} saved={async()=>{
+ if(editing)return <MonitorCreator id={data.project.id} projectTitle={data.project.title} goal={agent.draft||data.project.goal} goalFromProject={!agent.draft} existing={existing} close={()=>agent.finishPlanning()} saved={async()=>{
   await cache.invalidateQueries({queryKey:['project',data.project.id]});
   agent.finishPlanning(existing?`监控 #${existing.monitor_id} 的配置已保存，没有自动重新采集。`:'监控已按确认的范围创建，请查看实际运行状态。');
   navigate(`/projects/${data.project.id}?view=monitors`);

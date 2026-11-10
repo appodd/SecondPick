@@ -173,6 +173,16 @@ RESULT_SCHEMA_JSON = json.dumps({"$defs": _RESULT_DEFINITIONS, "oneOf": _RESULT_
 
 CodexResult: TypeAlias = AnswerResult | ActionRequestResult | PreferenceUpdateResult | HistoryReviewResult | ComparisonResult | NominationResult
 
+MONITOR_DRAFT_SCHEMA_JSON = json.dumps({
+    "type": "object", "additionalProperties": False,
+    "required": ["type", "content", "candidate_ids"],
+    "properties": {
+        "type": {"type": "string", "enum": ["answer"]},
+        "content": {"type": "string", "minLength": 1},
+        "candidate_ids": {"type": "array", "items": {"type": "integer"}, "maxItems": 0},
+    },
+}, ensure_ascii=True, separators=(",", ":"))
+
 
 @dataclass
 class _ActiveRun:
@@ -238,7 +248,7 @@ class CodexRequest(_RequestModel):
     previous_criteria: tuple[Criterion, ...] = ()
     evidence_signature: str = ""
     runtime_config: dict[str, JsonValue] = Field(default_factory=dict)
-    phase: Literal["chat", "review_batch", "nomination", "comparison"] = "chat"
+    phase: Literal["chat", "review_batch", "nomination", "comparison", "monitor_draft"] = "chat"
     scope_coverage: dict[str, JsonValue] = Field(default_factory=dict)
     review_context: dict[str, JsonValue] = Field(default_factory=dict)
     requirement_sources: dict[str, JsonValue] = Field(default_factory=dict)
@@ -417,6 +427,10 @@ class CodexRuntime:
             with tempfile.TemporaryDirectory(prefix="shopping-agent-codex-") as temp_dir:
                 last_message_path = Path(temp_dir) / "last-message.json"
                 command = self.build_command(last_message_path)
+                if request.phase == "monitor_draft":
+                    schema_path = Path(temp_dir) / "monitor-draft-schema.json"
+                    schema_path.write_text(MONITOR_DRAFT_SCHEMA_JSON, encoding="utf-8")
+                    command[-1:-1] = ["--output-schema", str(schema_path)]
                 popen_kwargs: dict[str, object] = {
                     "stdin": subprocess.PIPE,
                     "stdout": telemetry_stream if telemetry_stream is not None else subprocess.DEVNULL,
@@ -476,6 +490,11 @@ class CodexRuntime:
                     raw,
                     allowed_listing_ids=set(request.allowed_listing_ids),
                 )
+                if request.phase == "monitor_draft" and (
+                    not isinstance(result, AnswerResult) or result.candidate_ids
+                    or result.research is not None or result.check_suggestions
+                ):
+                    raise InvalidCodexResult("Codex did not return a monitor configuration draft.")
                 self._raise_if_cancelled(active)
                 return self._finish_success(run_id, active, result)
         except OSError as exc:
@@ -548,6 +567,17 @@ class CodexRuntime:
             ensure_ascii=False,
             separators=(",", ":"),
         )
+        if request.phase == "monitor_draft":
+            return (
+                "You only prepare an editable monitor configuration, not purchase research.\n"
+                "Use the supplied task and configuration instructions to draft search terms and limits. "
+                "No listing evidence is needed to prepare a draft. Do not request a search, collection, "
+                "research, preference change, or other action; do not open platform pages or modify files.\n"
+                "Return only an answer object with candidate_ids=[] and content containing the plain JSON "
+                "configuration object requested in the message. No Markdown, research, or check suggestions. "
+                "The user must edit/review and explicitly confirm before a monitor is saved or started.\n"
+                f"CURRENT_TASK_JSON\n{context}\nRESULT_JSON_SCHEMA\n{MONITOR_DRAFT_SCHEMA_JSON}"
+            )
         return (
             "You are the read-only reasoning stage for a secondhand-shopping task.\n"
             "Use only the current-task JSON below. Do not read other task data.\n"
