@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ipaddress
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
@@ -86,6 +87,9 @@ def create_app(config_path: Path, settings_path: Path) -> FastAPI:
             app.state.browser_coordinator = BrowserJobCoordinator(app.state.browser_store, backend, app.state.coordinator)
             app.state.monitor_store = MonitorStore(config)
             app.state.monitor_store.recover_interrupted()
+            from shopping_agent.browser.session_probe import SavedSessionVerifier
+            app.state.session_verifier = SavedSessionVerifier(app.state.browser_store,
+                **({'check': app.state.session_probe} if hasattr(app.state, 'session_probe') else {}))
             engine = getattr(app.state, "monitor_engine", None) or GoofishEngine(config)
             app.state.monitor_coordinator = MonitorCoordinator(app.state.monitor_store, engine)
             app.state.project_research = ProjectResearch(config, runtime, app.state.monitor_store)
@@ -101,9 +105,15 @@ def create_app(config_path: Path, settings_path: Path) -> FastAPI:
                 app.state.monitor_coordinator.start()
             try:
                 app.state.auto_covers.start()
+                app.state.session_verifier.start()
+                await asyncio.sleep(0)
                 yield
             finally:
                 errors = []
+                try:
+                    await app.state.session_verifier.shutdown()
+                except BaseException as exc:
+                    errors.append(exc)
                 for coordinator in (app.state.auto_covers, app.state.project_research, app.state.monitor_coordinator, app.state.browser_coordinator, app.state.coordinator):
                     try:
                         coordinator.shutdown()

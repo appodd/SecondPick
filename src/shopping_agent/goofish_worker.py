@@ -18,6 +18,7 @@ if __package__:
     from .goofish_status import WorkerStatus
     from .goofish_control_flow import CompatibilityError, repair_detail_control_flow
     from .goofish_browser import CredentialError, monitor_cookies, protected_playwright, MAX_CREDENTIAL_BYTES
+    from .goofish_browser import browser_compatibility_options, worker_browser_channel
     from .goofish_safety import CollectionSafety, CONTROL_ERRORS
 else:
     from image_capture_audit import ImageCaptureAudit
@@ -27,6 +28,7 @@ else:
     from goofish_status import WorkerStatus
     from goofish_control_flow import CompatibilityError, repair_detail_control_flow
     from goofish_browser import CredentialError, monitor_cookies, protected_playwright, MAX_CREDENTIAL_BYTES
+    from goofish_browser import browser_compatibility_options, worker_browser_channel
     from goofish_safety import CollectionSafety, CONTROL_ERRORS
 
 
@@ -77,8 +79,11 @@ async def collect(root, directory, *, status=None):
         safety.latch(code, safety.latest("detail"), business_code)
 
     repair_detail_control_flow(scraper, on_control_failure=control_failure)
+    # Own the approved context baseline in SecondPick; leave upstream's
+    # navigator initialization unchanged and do not copy it to the probe.
+    scraper._default_context_options = browser_compatibility_options
     scraper.async_playwright = protected_playwright(scraper.async_playwright, credentials,
-        browser_channel=job.get('browser_channel'), safety=safety)
+        browser_channel=worker_browser_channel(job.get('browser_channel')), safety=safety)
 
     class ObservedGuard(FailureGuard):
         def record_failure(self, task_key, reason, **kwargs):

@@ -5,7 +5,7 @@ from shopping_agent.db import connect, create_search_run, attach_run_to_task, up
 from shopping_agent.web.app import create_app
 
 
-def test_ongoing_verification_requires_verified_login_and_explicit_new_window(tmp_path):
+def test_ongoing_verification_requires_verified_login_and_explicit_new_window(tmp_path, monkeypatch):
     config = tmp_path / "config.toml"
     config.write_text(f'database_path="{(tmp_path / "test.sqlite").as_posix()}"\n'
         f'browser_profile_dir="{(tmp_path / "profile").as_posix()}"\n[monitor_engine]\nenabled=true\n'
@@ -38,7 +38,14 @@ def test_ongoing_verification_requires_verified_login_and_explicit_new_window(tm
             app.state.browser_store.set_auth(auth)
             assert client.post(url).status_code == 409
             assert len(service.windows(tid)["items"][0]["runs"]) == 1
-        app.state.browser_store.set_auth("verified")
+        import asyncio
+        from test_auth_guard import install_manual_browser
+        from shopping_agent.browser_collection import BrowserCollectionBackend
+        auth = app.state.browser_store
+        install_manual_browser(monkeypatch, auth, 'success', emulate_snapshot=True)
+        job = auth.create_login(); auth.claim(job['id']); auth.update(job['id'], verify_requested=True)
+        result = asyncio.run(BrowserCollectionBackend().run(auth.get(job['id']), auth, auth.config))
+        auth.finish(job['id'], 'completed', result)
         # A login update alone neither dispatches nor creates another window.
         assert store.claim_due() is None
         assert len(service.windows(tid)["items"][0]["runs"]) == 1

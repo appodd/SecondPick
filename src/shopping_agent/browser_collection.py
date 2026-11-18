@@ -46,7 +46,8 @@ class BrowserCollectionBackend:
                 return await self._login(job,store,config)
             except SafetyError as exc:
                 raise BrowserJobError("browser_busy","浏览器资料正在被其他操作使用，请先关闭该操作。") from exc
-        if store.status()["auth_status"] != "verified":
+        status = store.status()
+        if status["auth_status"] != "verified" or status.get('manual_requirement', {}).get('required'):
             raise BrowserJobError("login_required","请先到设置中打开并验证闲鱼登录。")
         # Safety settings remain authoritative, even after explicit Web approval.
         try:
@@ -168,6 +169,7 @@ class BrowserCollectionBackend:
                             raise BrowserJobError("login_closed","登录窗口已关闭，尚未验证。")
                         if store.get(job["id"])["verify_requested"]:
                             store.update(job["id"],verify_requested=False,stage="verifying_login")
+                            guard_revision = store.manual_guard_revision()
                             # Open the account page only after the user signals sign-in completion.
                             store.record_attempt(job["id"], {"operation": "login", "page_kind": "account"})
                             await page.goto("https://www.goofish.com/personal",wait_until="domcontentloaded")
@@ -179,8 +181,10 @@ class BrowserCollectionBackend:
                                 # Complete the durable handoff before reporting
                                 # authentication success to the Web UI.
                                 await save_session_cookies(context, config.browser_profile_dir)
-                                await save_monitor_login(context, config.browser_profile_dir)
-                                store.set_auth("verified")
+                                receipt = await save_monitor_login(context, config.browser_profile_dir)
+                                if page.is_closed():
+                                    raise BrowserJobError('login_closed', '登录窗口已关闭，安全限制未解除。')
+                                store.complete_manual_login(job['id'], snapshot_fingerprint=receipt, guard_revision=guard_revision)
                                 return {"authenticated":True,"run_ids":[],"listing_count":0}
                             store.set_auth("invalid")
                             store.update(job["id"],stage="login_not_verified")

@@ -223,6 +223,23 @@ def test_detail_control_failure_preserves_pool_and_requires_explicit_resume(engi
     current = store.list(monitor["task_id"])[0]
     assert current["state"] == "needs_attention" and current["error_code"] == code
     assert current["imported"] == 1 and store.claim_due() is None
+    if code == 'verification_required':
+        from shopping_agent.monitoring import MonitorError
+        from shopping_agent.browser_jobs import BrowserJobStore
+        from shopping_agent.browser.monitor_auth import read_monitor_login, credential_fingerprint
+        with pytest.raises(MonitorError):
+            store.control(monitor['task_id'], created['id'], 'resume')
+        # Synthetic external-state installation: emulate an explicit verified
+        # manual handoff with newly saved cookies, never a generic auth setter.
+        auth = BrowserJobStore(value.config)
+        job = auth.create_login(); auth.claim(job['id']); auth.update(job['id'], stage='verifying_login')
+        revision = auth.manual_guard_revision()
+        state_path = value.config.monitor_engine.state_file
+        state = json.loads(state_path.read_text())
+        state['cookies'][0]['value'] = 'new-manually-verified-synthetic-cookie'
+        state_path.write_text(json.dumps(state))
+        auth.complete_manual_login(job['id'], snapshot_fingerprint=credential_fingerprint(read_monitor_login(value.config)[0]), guard_revision=revision)
+        auth.finish(job['id'], 'completed', {'authenticated':True,'run_ids':[],'listing_count':0})
     resumed = store.control(monitor["task_id"], created["id"], "resume")
     assert resumed["state"] == "waiting" and resumed["rounds"] == 1
     assert resumed["keyword"] == keyword and resumed["max_pages"] == 3
@@ -302,17 +319,24 @@ def async_playwright(): return Manager()
 
 def test_verification_survives_auth_database_error(engine, monkeypatch):
     import shopping_agent.monitor_engine as module
+    import shopping_agent.browser.auth_guard as auth_guard
     import sqlite3
     value, monitor = engine
     monitor["keyword"] = "risk-detail"
     load = module.load_monitor_login
     monkeypatch.setattr(module, "load_monitor_login", lambda config: (*load(config)[:2], True))
 
+    attempts = []
     def unavailable(*args, **kwargs):
+        attempts.append(True)
         raise sqlite3.OperationalError("synthetic auth write failure")
 
-    monkeypatch.setattr(module, "connect", unavailable)
+    # Fail only the auth-persistence stage after the verification signal. A
+    # global connect failure can abort progress sync before the fake worker has
+    # reached verification, which tests a different ordering under load.
+    monkeypatch.setattr(auth_guard, "require_manual", unavailable)
     result = value.run(monitor, threading.Event())
+    assert attempts == [True]
     assert result["error_code"] == "verification_required"
     assert result["auth_invalidation_failed"] is True and result["imported"] == 1
 

@@ -21,7 +21,16 @@ FIELDS = {'pid', 'parent_pid', 'run_id', 'server_pid', 'exit_code', 'error_type'
           'python', 'python_version', 'engine_root', 'engine_python', 'scheduler_alive',
           'next_run_at', 'monitor_id', 'task_id', 'rounds', 'state', 'reason', 'signal',
           'returncode', 'main_alive', 'stop_requested', 'managed', 'child_pid',
-          'source_sha256', 'prefix', 'platform', 'round_id', 'error_code'}
+          'source_sha256', 'prefix', 'platform', 'round_id', 'error_code',
+          'request_seq', 'phase', 'request_type', 'resource_type', 'method',
+          'origin', 'path', 'allowed', 'http_status', 'hostname', 'extension',
+          'resource_fingerprint', 'has_url_credentials', 'has_query', 'has_fragment',
+          'dom_content_loaded', 'direct_script_count', 'direct_stylesheet_count',
+          'html_positive_marker', 'html_expired_marker', 'html_challenge_marker',
+          'direct_html_reference', 'dependency_source', 'positive_marker',
+          'expired_marker', 'challenge_marker', 'static_request_count',
+          'static_blocked_count', 'static_response_count', 'app_initialization',
+          'hostname_fingerprint', 'path_template'}
 
 
 def now():

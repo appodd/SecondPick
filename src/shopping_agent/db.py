@@ -407,6 +407,26 @@ CREATE TABLE IF NOT EXISTS browser_auth (
   state TEXT NOT NULL CHECK(state IN ('unknown','verified','invalid'))
 );
 INSERT OR IGNORE INTO browser_auth(id,state) VALUES(1,'unknown');
+CREATE TABLE IF NOT EXISTS browser_session_check (
+  id INTEGER PRIMARY KEY CHECK(id=1),
+  generation TEXT NOT NULL DEFAULT '',
+  phase TEXT NOT NULL DEFAULT 'idle',
+  reason TEXT NOT NULL DEFAULT '',
+  attempted_at TEXT,
+  checked_at TEXT,
+  verified_at TEXT,
+  fingerprint TEXT
+);
+INSERT OR IGNORE INTO browser_session_check(id) VALUES(1);
+CREATE TABLE IF NOT EXISTS browser_auth_guard (
+  id INTEGER PRIMARY KEY CHECK(id=1),
+  required INTEGER NOT NULL DEFAULT 0 CHECK(required IN (0,1)),
+  reason TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT '',
+  revision INTEGER NOT NULL DEFAULT 0,
+  triggered_at TEXT,
+  cleared_at TEXT
+);
 CREATE TABLE IF NOT EXISTS browser_job_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   job_id INTEGER NOT NULL REFERENCES browser_jobs(id),
@@ -614,6 +634,8 @@ def initialize(database_path: Path, *, timeout: float = 5.0) -> None:
         _ensure_research_workflow_schema(conn)
         _ensure_assessment_batches(conn)
         _ensure_assessment_dependencies(conn)
+        from shopping_agent.browser.auth_guard import ensure_guard
+        ensure_guard(conn)
         for table in ("task_preference_revisions", "task_runs", "saved_reports"):
             conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{table}_task_history ON {table}(task_id, id DESC)")
         for table in ("queries", "page_snapshots", "listing_snapshots"):

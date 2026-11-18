@@ -197,6 +197,8 @@ def register_project_routes(app: FastAPI):
         return manager.list(task_id)
 
     def engine_ready(request):
+        if request.app.state.browser_store.status()['manual_requirement']['required']:
+            raise HTTPException(409, '账号需要人工登录验证，安全限制尚未解除。')
         cfg = request.app.state.monitor_store.config
         if not cfg.monitor_engine.enabled or 'xianyu' not in cfg.platforms:
             raise HTTPException(409, '请先在设置中配置并启用采集引擎。')

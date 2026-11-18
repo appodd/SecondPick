@@ -8,7 +8,7 @@ import type { StatusKind } from "../../components/status/statusModel";
 
 export type ServiceState = { label: string; tone: "good" | "warn" | "unknown"; detail: string; kind?: StatusKind };
 export type SetupMode = "basic" | "ai";
-type SystemAction = "environment" | "codex" | "engine" | "login" | "verify" | "cancel" | "complete" | "refresh"
+type SystemAction = "environment" | "codex" | "engine" | "login" | "verify" | "cancel" | "complete" | "refresh" | "session"
   | { kind: "complete"; setupMode: SetupMode };
 export function setupMode(value: unknown): SetupMode { return value === "ai" ? "ai" : "basic"; }
 type ObservedSetup = SetupStatus & { _fieldObserved?: { environment: number; codex: number } };
@@ -18,8 +18,12 @@ export function serviceStates(setup?: SetupStatus, browser?: BrowserStatus, engi
     : setup.environment.every(check => check.ok) ? { label: "检查通过", tone: "good", detail: "配置与数据库检查通过；不代表浏览器或采集服务已就绪。" }
     : { label: "需要处理", tone: "warn", detail: "部分本地环境检查未通过，请查看诊断并修复。" };
   const xianyu: ServiceState = !browser ? { label: "未知", tone: "unknown", detail: "未取得闲鱼连接状态，请重试读取。" }
-    : browser.auth_status === "invalid" ? { label: "需要重新登录", tone: "warn", detail: "后端记录登录失效；新采集和补抓可能受限，已有数据仍可查看。" }
+    : browser.manual_requirement?.required ? { label: browser.manual_requirement.reason === 'verification_required' ? "需要完成闲鱼安全验证" : "需要人工登录验证", tone: 'warn', detail: "安全限制尚未解除。仅打开、取消或关闭登录窗口不会解除限制；需本人验证成功并保存新快照。" }
+    : browser.session_check?.phase === 'checking' ? { label: "正在检查已保存的登录状态", tone: 'unknown', kind: 'running', detail: "仅检查已保存会话，不会启动商品采集或恢复监控。" }
+    : browser.session_check?.phase === 'verification_required' ? { label: "需要完成闲鱼安全验证", tone: 'warn', detail: "平台要求人工安全验证。自动检查已停止，请本人登录并验证后再明确恢复监控。" }
+    : browser.auth_status === "invalid" || browser.session_check?.phase === 'invalid' ? { label: "需要重新登录", tone: "warn", detail: "后端记录登录失效；新采集和补抓可能受限，已有数据仍可查看。" }
     : browser.auth_status === "verified" ? { label: "已验证", tone: "good", detail: "后端保存的最近验证结果；此页面不会自动访问闲鱼验证有效性。" }
+    : browser.session_check?.phase === 'unknown' ? { label: "暂时无法确认登录状态", tone: 'unknown', detail: "自动检查未能确认会话有效。快照保持不变，可重新检查或本人登录；监控不会自动恢复。" }
     : { label: "尚未验证", tone: "unknown", detail: "已有登录文件不等于授权有效。请打开登录窗口，完成后明确验证。" };
   const codex: ServiceState = !setup ? { label: "未知", tone: "unknown", detail: "未取得 AI 驱动检查结果。" }
     : !setup.codex.cli_available ? { label: "未检测到 CLI", tone: "warn", detail: "后端未找到 Codex CLI，暂不能提交新的 AI 研究。请检查服务进程的运行环境。" }
@@ -47,7 +51,7 @@ export function useSystemState() {
     return data;
   }, ...readOptions });
   const browser = useQuery({ queryKey: ["browser-status"], queryFn: browserApi.status, ...readOptions,
-    refetchInterval: query => isBrowserActive(query.state.data?.active_job) ? 2000 : false });
+    refetchInterval: query => isBrowserActive(query.state.data?.active_job) || query.state.data?.session_check?.phase === 'checking' ? 2000 : false });
   const engine = useQuery({ queryKey: ["system-engine"], queryFn: monitorApi.environment, ...readOptions });
   const action = useMutation({ mutationFn: async (command: SystemAction) => {
     const kind = typeof command === "string" ? command : command.kind;
@@ -66,6 +70,9 @@ export function useSystemState() {
     } else if (kind === "complete") {
       const mode = typeof command === "string" ? setupMode(settings.data?.setup_mode) : command.setupMode;
       cache.setQueryData(["settings"], await api.updateSettings({ setup_completed: true, setup_mode: mode }));
+    } else if (kind === "session") {
+      await browserApi.checkSavedSession();
+      await cache.invalidateQueries({ queryKey: ["browser-status"] });
     } else if (kind === "refresh") {
       await Promise.all([health.refetch({ throwOnError: true }), setup.refetch({ throwOnError: true }),
         settings.refetch({ throwOnError: true }), browser.refetch({ throwOnError: true }), engine.refetch({ throwOnError: true })]);

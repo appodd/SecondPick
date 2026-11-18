@@ -42,6 +42,10 @@ def register_monitor_routes(app: FastAPI):
 
     def require_engine(request):
         store = request.app.state.monitor_store
+        with connect(store.config.database_path) as conn:
+            from shopping_agent.browser.auth_guard import is_locked
+            if is_locked(conn):
+                raise HTTPException(409, '账号需要人工登录验证，安全限制尚未解除。')
         if not store.config.monitor_engine.enabled or "xianyu" not in store.config.platforms:
             raise HTTPException(409, "请先配置并启用监控采集引擎。")
         readiness = getattr(request.app.state, "monitor_environment_result", None)

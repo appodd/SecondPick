@@ -7,6 +7,45 @@ from types import SimpleNamespace
 MAX_CREDENTIAL_BYTES = 1024 * 1024
 
 
+def browser_compatibility_options():
+    """Reviewed effective defaults of the pinned worker, shared with the probe.
+
+    Preserve the existing worker's mobile compatibility baseline. This is not
+    a captured device identity and includes no navigator overrides or headers.
+    Return fresh nested values so a failed probe cannot mutate worker options.
+    """
+    return {
+        "user_agent": "Mozilla/5.0 (Linux; Android 6.0; Nexus 5 Build/MRA58N) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+        "viewport": {"width": 412, "height": 915},
+        "device_scale_factor": 2.625,
+        "is_mobile": True,
+        "has_touch": True,
+        "locale": "zh-CN",
+        "timezone_id": "Asia/Shanghai",
+        "color_scheme": "light",
+    }
+
+
+def worker_browser_channel(configured=None):
+    # The worker's sanitized environment removes LOGIN_IS_EDGE and
+    # RUNNING_IN_DOCKER; the pinned upstream therefore defaults to Chrome.
+    return configured or 'chrome'
+
+
+def protected_launch_options(channel=None):
+    if channel not in (None, 'chrome', 'msedge', 'chromium'):
+        raise RuntimeError('Unsupported monitor browser configuration')
+    return dict(headless=True, chromium_sandbox=True,
+                args=['--disable-dev-shm-usage', '--enable-automation'],
+                **({'channel': channel} if channel else {}))
+
+
+def protected_context_options(state, options):
+    allowed = {key: copy.deepcopy(options[key]) for key in browser_compatibility_options() if key in options}
+    return dict(**allowed, storage_state=copy.deepcopy(state), permissions=[],
+                ignore_https_errors=False, accept_downloads=False, service_workers='block')
+
+
 def collection_environment():
     keys = {"PATH", "SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA",
             "APPDATA", "HOME", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "PLAYWRIGHT_BROWSERS_PATH", "LANG", "LC_ALL"}
@@ -76,10 +115,7 @@ def protected_playwright(factory, state, *, browser_channel=None, safety=None):
         async def new_context(self, **kwargs):
             if safety:
                 safety.check()
-            allowed = {key: kwargs[key] for key in ("user_agent", "viewport", "device_scale_factor", "is_mobile",
-                "has_touch", "locale", "timezone_id", "color_scheme") if key in kwargs}
-            context = await self.native.new_context(**allowed, storage_state=copy.deepcopy(state),
-                permissions=[], ignore_https_errors=False, accept_downloads=False, service_workers="block")
+            context = await self.native.new_context(**protected_context_options(state, kwargs))
             if safety:
                 await safety.install(context)
             return context
@@ -92,8 +128,7 @@ def protected_playwright(factory, state, *, browser_channel=None, safety=None):
             channel = browser_channel if browser_channel is not None else kwargs.get("channel")
             if channel not in (None, "chrome", "msedge", "chromium") or kwargs.get("proxy"):
                 raise RuntimeError("Unsupported monitor browser configuration")
-            return Browser(await self.native.launch(headless=True, chromium_sandbox=True,
-                args=["--disable-dev-shm-usage", "--enable-automation"], **({"channel": channel} if channel else {})))
+            return Browser(await self.native.launch(**protected_launch_options(channel)))
 
     class Manager:
         def __init__(self):

@@ -344,10 +344,14 @@ class GoofishEngine:
         if result()["sync_pending"]:
             diagnostics.emit("sync", "sync_pending", **counts())
         diagnostics.emit("finished", "round_finished", **counts())
-        if shared_login and error in {"login_required", "verification_required"}:
+        if error == 'verification_required' or shared_login and error == 'login_required':
             try:
                 with connect(self.config.database_path, timeout=.25) as conn:
-                    conn.execute("UPDATE browser_auth SET state='invalid' WHERE id=1")
+                    if error == 'verification_required':
+                        from shopping_agent.browser.auth_guard import require_manual
+                        require_manual(conn, reason=error, source='monitor_engine')
+                    else:
+                        conn.execute("UPDATE browser_auth SET state='invalid' WHERE id=1")
             except sqlite3.Error:
                 auth_invalidation_failed = True
                 diagnostics.emit("finished", "engine_sync_failed", **counts())

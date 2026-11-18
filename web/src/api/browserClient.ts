@@ -12,6 +12,8 @@ export interface BrowserJob {
 export interface BrowserStatus {
   auth_status: "unknown" | "verified" | "invalid";
   active_job: BrowserJob | null; login_job: BrowserJob | null; max_pages: number; enabled: boolean;
+  session_check?: { phase: string; reason: string; attempted_at: string | null; checked_at: string | null; verified_at: string | null } | null;
+  manual_requirement?: { required: boolean; reason: string; source: string; triggered_at: string | null } | null;
 }
 export interface BrowserAuditEvent { id: number; event_type: string; created_at: string; metadata: Record<string, string | number | boolean | null> }
 export interface BrowserAudit { job_id: number; has_more: boolean; items: BrowserAuditEvent[] }
@@ -33,6 +35,7 @@ function parseJob(value: unknown): BrowserJob {
   return value as unknown as BrowserJob;
 }
 export const browserApi = {
+  async checkSavedSession() { return request<BrowserStatus>('/api/browser/session-check', { method: 'POST' }); },
   async status(): Promise<BrowserStatus> {
     const value = await request<unknown>("/api/browser/status");
     if (!record(value) || !["unknown", "verified", "invalid"].includes(String(value.auth_status)) ||

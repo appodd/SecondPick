@@ -18,6 +18,65 @@ async function readiness(page:Page,{empty=false,ai=false,completed=false}={}) {
 const steps=(page:Page)=>page.getByRole('navigation',{name:'使用引导步骤'});
 test.afterEach(async({page})=>page.unrouteAll({behavior:'wait'}));
 
+test('manual safety requirement overrides historical verified status without issuing actions', async ({page}, info) => {
+  await readiness(page);
+  const writes: string[] = [];
+  page.on('request', request => { if (!['GET','HEAD'].includes(request.method())) writes.push(request.url()); });
+  await page.route('**/api/browser/status', route => route.fulfill({json:{
+    auth_status:'verified', enabled:true, max_pages:3, active_job:null, login_job:null,
+    session_check:{phase:'verified',reason:'positive_account_evidence',attempted_at:null,checked_at:null,verified_at:null},
+    manual_requirement:{required:true,reason:'verification_required',source:'monitor_engine',triggered_at:null},
+  }}));
+  for (const locale of ['zh-CN','en']) {
+    await page.goto('/onboarding?mode=review&capability=basic&step=1');
+    await page.locator('.sp-language select').selectOption(locale);
+    await expect(page.getByText(locale === 'en' ? 'Xianyu Security Verification Required' : '需要完成闲鱼安全验证',{exact:true}).first()).toBeVisible();
+    await expect(page.getByRole('button',{name:locale === 'en' ? 'Check Saved Session' : '检查已保存的登录状态',exact:true})).toBeDisabled();
+    await expect(page.getByText(locale === 'en'
+      ? 'The account is verified. Monitors paused after a restart still require you to resume them explicitly. Collection will not start automatically.'
+      : '账号已验证。重启后暂停的监控仍需你明确恢复，不会自动开始采集。',{exact:true})).toHaveCount(0);
+    await page.screenshot({path:info.outputPath(`${locale}-manual-requirement.png`),fullPage:true});
+    await page.locator('.ss-wizard-side nav button').last().click();
+    await expect(page.locator('.ss-wizard-footer .sp-primary')).toBeDisabled();
+  }
+  expect(writes).toEqual([]);
+});
+
+test('saved-session status stays conservative and explains explicit monitor recovery in both languages', async ({page}, info) => {
+  await readiness(page);
+  const writes: string[] = [];
+  page.on('request', request => { if (!['GET','HEAD'].includes(request.method())) writes.push(request.url()); });
+  for (const locale of ['zh-CN','en']) {
+    for (const phase of ['checking','unknown','invalid','verification_required','verified']) {
+      await page.route('**/api/browser/status', route => route.fulfill({json:{
+        auth_status: phase === 'verified' ? 'verified' : phase === 'invalid' || phase === 'verification_required' ? 'invalid' : 'unknown',
+        enabled: true, max_pages: 3, active_job: null, login_job: null,
+        session_check: {phase,reason: phase === 'unknown' ? 'requests_blocked' : '',attempted_at:null,checked_at:null,verified_at:null},
+      }}));
+      await page.goto('/onboarding?mode=review&capability=basic&step=1');
+      await page.locator('.sp-language select').selectOption(locale);
+      const labels = locale === 'en'
+        ? {checking:'Checking the Saved Session',unknown:'Login Status Unconfirmed',invalid:'Sign In Again',verification_required:'Xianyu Security Verification Required',verified:'Authenticated'}
+        : {checking:'正在检查已保存的登录状态',unknown:'暂时无法确认登录状态',invalid:'需要重新登录',verification_required:'需要完成闲鱼安全验证',verified:'已验证'};
+      await expect(page.getByText(labels[phase as keyof typeof labels],{exact:true}).first()).toBeVisible();
+      const recheck = page.getByRole('button',{name:locale === 'en' ? 'Check Saved Session' : '检查已保存的登录状态',exact:true});
+      if (['checking','invalid','verification_required'].includes(phase)) await expect(recheck).toBeDisabled();
+      else await expect(recheck).toBeEnabled();
+      if (phase === 'unknown') await expect(page.getByText(locale === 'en'
+        ? 'Strict request rules blocked resources needed for verification. Login status remains unconfirmed; the request scope was not expanded.'
+        : '验证所需的动态请求或资源被严格策略拦截，无法确认登录状态；未放宽请求范围。',{exact:true})).toBeVisible();
+      if (phase === 'verified') {
+        await expect(page.locator('.ss-login-reminder')).toHaveCount(0);
+        await expect(page.getByText(locale === 'en'
+          ? 'The account is verified. Monitors paused after a restart still require you to resume them explicitly. Collection will not start automatically.'
+          : '账号已验证。重启后暂停的监控仍需你明确恢复，不会自动开始采集。',{exact:true})).toBeVisible();
+        await page.screenshot({path:info.outputPath(`${locale}-saved-session.png`),fullPage:true});
+      }
+    }
+  }
+  expect(writes).toEqual([]);
+});
+
 for (const locale of ['zh-CN', 'en'] as const) {
   for (const capability of ['basic', 'ai'] as const) {
     test(`setup flow matches actual steps: ${locale} / ${capability}`, async ({page}, info) => {

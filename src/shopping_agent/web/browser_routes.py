@@ -1,4 +1,5 @@
 from __future__ import annotations
+import asyncio
 
 from typing import Annotated, Literal
 
@@ -56,12 +57,29 @@ class BrowserJob(WorkbenchModel):
     analysis_operation_id: int | None = None
 
 
+class SessionCheck(WorkbenchModel):
+    phase: str
+    reason: str
+    attempted_at: str | None = None
+    checked_at: str | None = None
+    verified_at: str | None = None
+
+
+class ManualRequirement(WorkbenchModel):
+    required: bool
+    reason: str
+    source: str
+    triggered_at: str | None = None
+
+
 class BrowserStatus(WorkbenchModel):
     auth_status: Literal["unknown", "verified", "invalid"]
     active_job: BrowserJob | None
     login_job: BrowserJob | None
     max_pages: int
     enabled: bool
+    session_check: SessionCheck | None = None
+    manual_requirement: ManualRequirement | None = None
 
 
 class BrowserAuditEvent(WorkbenchModel):
@@ -88,10 +106,25 @@ def register_browser_routes(app: FastAPI):
                 "enabled": "xianyu" in config.platforms and config.allow_login}
 
     @app.post("/api/setup/xianyu-login", status_code=202, response_model=BrowserJob)
-    def login(request: Request, config: Annotated[AppConfig, Depends(get_config)]):
+    async def login(request: Request, config: Annotated[AppConfig, Depends(get_config)]):
+        await request.app.state.session_verifier.cancel()
         job = BrowserJobStore(config).create_login()
         request.app.state.browser_coordinator.start(job["id"], config=config)
         return job
+
+    @app.post('/api/browser/session-check', status_code=202, response_model=BrowserStatus)
+    async def check_saved_session(request: Request, config: Annotated[AppConfig, Depends(get_config)]):
+        from shopping_agent.browser.auth_guard import ensure_guard
+        with request.app.state.browser_store.transaction() as conn:
+            locked = bool(ensure_guard(conn)['required'])
+            if conn.execute("SELECT 1 FROM monitors WHERE state='running'").fetchone():
+                raise BrowserJobError('browser_busy', '监控正在采集，请先暂停监控并等待采集退出。')
+        if locked:
+            raise BrowserJobError('manual_verification_required', '账号存在尚未解除的安全处理要求，请本人完成登录验证。')
+        request.app.state.session_verifier.start(explicit=True)
+        await asyncio.sleep(0)
+        return {**request.app.state.browser_store.status(), 'max_pages': min(3, config.max_pages_per_platform),
+                'enabled': 'xianyu' in config.platforms and config.allow_login}
 
     @app.get("/api/browser/jobs/{job_id}", response_model=BrowserJob)
     def read_job(job_id: int, request: Request):

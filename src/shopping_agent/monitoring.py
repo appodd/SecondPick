@@ -9,6 +9,7 @@ import sqlite3
 
 from shopping_agent.db import connect, initialize
 from shopping_agent.monitor_engine import EngineError
+from shopping_agent.browser.auth_guard import is_locked
 
 
 class MonitorError(ValueError):
@@ -53,6 +54,8 @@ class MonitorStore:
             if type(value) is not int or not low <= value <= high:
                 raise MonitorError("监控范围超出上限。")
         with self.transaction() as conn:
+            if is_locked(conn):
+                raise MonitorError('账号需要人工登录验证，安全限制尚未解除。')
             if not conn.execute("SELECT 1 FROM research_tasks WHERE id=?", (task_id,)).fetchone():
                 raise MonitorError("研究任务不存在。")
             # Repeated submissions of the currently authorized scope are idempotent.
@@ -78,6 +81,8 @@ class MonitorStore:
                 raise MonitorError("监控不属于当前任务。")
             now = self.clock().isoformat()
             if action == "resume":
+                if is_locked(conn):
+                    raise MonitorError('账号需要人工登录验证，安全限制尚未解除。')
                 if row["rounds"] >= row["max_rounds"]:
                     raise MonitorError("已用完确认的轮次，请创建新的监控范围。")
                 if row["state"] == "running" and row["desired_state"]:
@@ -101,6 +106,8 @@ class MonitorStore:
         if guard:
             guard()
         with self.transaction() as conn:
+            if is_locked(conn):
+                return None
             if conn.execute("SELECT 1 FROM monitors WHERE state='running'").fetchone() or conn.execute(
                     "SELECT 1 FROM browser_jobs WHERE state IN ('queued','running')").fetchone():
                 return None
@@ -118,6 +125,9 @@ class MonitorStore:
             if row is None:
                 return
             error = result.get("error_code")
+            if error == 'verification_required':
+                from shopping_agent.browser.auth_guard import require_manual
+                require_manual(conn, reason=error, source='monitor_result')
             rounds = row["rounds"] + 1
             max_rounds = row['max_rounds']
             # Only explicitly confirmed SecondPick ongoing/timed windows roll

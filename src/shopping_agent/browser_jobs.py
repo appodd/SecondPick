@@ -4,12 +4,14 @@ import asyncio
 import json
 import re
 import threading
+import uuid
 from datetime import datetime, timedelta, timezone
 from contextlib import contextmanager
 
 from shopping_agent.config import AppConfig
 from shopping_agent.conversation_store import ConversationStore
 from shopping_agent.db import connect, initialize, utc_now_iso
+from shopping_agent.browser.auth_guard import ensure_guard, require_manual
 
 ACTIVE = {"queued", "running"}
 AUDIT_FIELDS = {"operation", "listing_id", "page_index", "completed_pages", "requested_pages",
@@ -104,14 +106,56 @@ class BrowserJobStore:
             active = conn.execute("SELECT * FROM browser_jobs WHERE state IN ('queued','running') LIMIT 1").fetchone()
             login = conn.execute("SELECT * FROM browser_jobs WHERE kind='login' ORDER BY id DESC LIMIT 1").fetchone()
             auth = conn.execute("SELECT state FROM browser_auth WHERE id=1").fetchone()["state"]
+            check = dict(conn.execute("SELECT phase,reason,attempted_at,checked_at,verified_at FROM browser_session_check WHERE id=1").fetchone())
+            guard = dict(conn.execute("SELECT required,reason,source,triggered_at FROM browser_auth_guard WHERE id=1").fetchone())
+            guard['required'] = bool(guard['required'])
         return {"auth_status": auth, "active_job": self._record(active) if active else None,
-                "login_job": self._record(login) if login else None}
+                "login_job": self._record(login) if login else None, "session_check": check, "manual_requirement": guard}
 
     def set_auth(self, state):
         if state not in {"unknown", "verified", "invalid"}:
             raise ValueError("Invalid authentication state")
         with self.transaction() as conn:
+            guard = ensure_guard(conn)
+            if guard['required']:
+                if state == 'verified':
+                    raise BrowserJobError('manual_verification_required', '请本人完成登录验证并保存新快照，才能解除安全限制。')
+                conn.execute("UPDATE browser_auth SET state='invalid' WHERE id=1")
+                conn.execute('UPDATE browser_session_check SET generation=? WHERE id=1', (uuid.uuid4().hex,))
+                return
             conn.execute("UPDATE browser_auth SET state=? WHERE id=1", (state,))
+            conn.execute("UPDATE browser_session_check SET generation=?,phase='manual',reason='',checked_at=?,verified_at=CASE WHEN ?='verified' THEN ? ELSE verified_at END,fingerprint=NULL WHERE id=1",
+                         (uuid.uuid4().hex, utc_now_iso(), state, utc_now_iso()))
+
+    def require_manual(self, reason='verification_required', source='browser_collection'):
+        with self.transaction() as conn:
+            require_manual(conn, reason=reason, source=source)
+
+    def manual_guard_revision(self):
+        with self.transaction() as conn:
+            return ensure_guard(conn)['revision']
+
+    def complete_manual_login(self, job_id, *, snapshot_fingerprint, guard_revision):
+        """Called only after positive account evidence AND durable snapshot save.
+
+        Guard, auth and completion receipt commit atomically. A failed commit,
+        cancelled job, new challenge or mismatched worker snapshot cannot unlock.
+        """
+        from shopping_agent.browser.monitor_auth import read_monitor_login, credential_fingerprint
+        with self.transaction() as conn:
+            guard = ensure_guard(conn)
+            job = self._record(conn.execute('SELECT * FROM browser_jobs WHERE id=?', (job_id,)).fetchone())
+            if (job['kind'] != 'login' or job['state'] != 'running' or job['stage'] != 'verifying_login'
+                    or job['stop_requested'] or guard['revision'] != guard_revision or not snapshot_fingerprint):
+                raise BrowserJobError('manual_verification_required', '人工登录未完成或安全状态已变化，请重新验证。')
+            payload, _, _ = read_monitor_login(self.config)
+            if credential_fingerprint(payload) != snapshot_fingerprint:
+                raise BrowserJobError('snapshot_mismatch', '已保存快照与实际采集登录配置不一致，安全限制未解除。')
+            now = utc_now_iso()
+            conn.execute("UPDATE browser_auth_guard SET required=0,cleared_at=? WHERE id=1", (now,))
+            conn.execute("UPDATE browser_auth SET state='verified' WHERE id=1")
+            conn.execute("UPDATE browser_session_check SET generation=?,phase='manual',reason='',checked_at=?,verified_at=?,fingerprint=? WHERE id=1",
+                         (uuid.uuid4().hex, now, now, snapshot_fingerprint))
 
     @staticmethod
     def _ensure_free(conn):
@@ -276,10 +320,11 @@ class BrowserJobStore:
 
     def recover_interrupted(self):
         with self.transaction() as conn:
+            guard = ensure_guard(conn)
             for row in conn.execute("SELECT id FROM browser_jobs WHERE state IN ('queued','running')").fetchall():
                 self._append_event(conn, row["id"], "job_finished", {"state": "interrupted", "error_code": "service_restarted"})
             conn.execute("UPDATE browser_jobs SET state='interrupted',stage='interrupted',error_code='service_restarted',error_detail='服务重启，采集未自动重试。',completed_at=? WHERE state IN ('queued','running')", (utc_now_iso(),))
-            conn.execute("UPDATE browser_auth SET state='unknown' WHERE id=1")
+            conn.execute("UPDATE browser_auth SET state=? WHERE id=1", ('invalid' if guard['required'] else 'unknown',))
             from shopping_agent.project_investigations import linked, finish_investigation
             for row in conn.execute("SELECT * FROM browser_jobs WHERE state='interrupted'").fetchall():
                 owner = linked(conn, row['request_id'])

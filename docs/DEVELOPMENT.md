@@ -49,7 +49,11 @@ python devtools/release_audit.py HEAD
 
 长期运行可用 `shopping-agent-web start`，通过当前用户的独立监督进程托管；`status` 检查，`stop` 正常关闭。Windows 启动显式使用 detached/breakaway，禁止时明确报错，不依赖 Agent 临时命令会话。未增加系统服务、登录启动项或自动重启策略。前台命令不变。持久化生命周期及脱敏输出位于数据库旁 `.workbench/` 目录，记录真实服务 PID、版本、配置、子进程退出、调度结算和心跳；日志轮转及使用边界见[使用指南](user-guide.md#工作台长期运行与关闭)。
 
-托管与生命周期测试为 `tests/test_workbench_host.py`、`tests/test_workbench_lifecycle.py`，使用临时数据库、独立本机端口及模拟 worker；其中 Windows Job Object 测试模拟启动终端被关闭、主服务被强制终止，不能针对真实安装执行。服务重启后暂停监控、登录改为 unknown、人工确认恢复的策略保持不变。
+托管与生命周期测试为 `tests/test_workbench_host.py`、`tests/test_workbench_lifecycle.py`，使用临时数据库、独立本机端口及模拟 worker；其中 Windows Job Object 测试模拟启动终端被关闭、主服务被强制终止，不能针对真实安装执行。服务重启后仍暂停监控；登录先改为 unknown，再由独立受限探针尝试验证已有快照，监控恢复仍需人工确认。
+
+`tests/test_session_probe.py` 覆盖单账号快照、启动恢复、保守分类、跨重启频率限制及 Chromium 原生请求拦截。测试使用合成页面/响应、临时数据库与额外的本机失效代理，不访问真实闲鱼。探针与 Worker 共用凭据读取及过滤逻辑，只有 Worker 入口执行登录门禁；探针读取本身不会授予采集权限。新增的 `browser_session_check` 仅保存检查阶段、固定原因码、时间和内部凭据指纹，不保存页面内容或凭据。API 状态查询不触发检查；显式检查入口也受频率和人工安全验证限制。不要用真实浏览器资料运行这些测试。
+
+`browser_auth_guard` 独立持久化人工处理要求、固定原因/来源、版本和时间，优先于登录状态与探针阶段。采集验证错误和结果结算均写入锁存；探针执行/结果提交、Worker 凭据加载及监控启动/恢复均受其保护。通用 `set_auth()` 不解锁；只有人工验证后的快照回执、实际 Worker 凭据匹配、未取消的验证任务及未变化的锁存版本同时满足，`complete_manual_login()` 才在同一事务中解锁并更新登录状态。旧 `invalid` 或未解决的验证记录迁移时保守锁定，未知来源明确标记；成功人工解锁后的旧错误不会重复锁定。专项 `tests/test_auth_guard.py` 使用隔离库、模拟浏览器和合成 DPAPI 快照覆盖引擎→探针/API→人工登录→显式监控恢复的完整链路。
 
 Windows 后端测试使用 `PYTHONUTF8=1`，使测试及子进程生成的 UTF-8 文件按相同编码读写。少量历史验收测试仅在对应本地材料存在时运行；这些真实材料不随公开源码分发，缺失时会明确跳过，合成数据回归仍照常执行。
 
