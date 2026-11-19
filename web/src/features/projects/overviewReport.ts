@@ -44,6 +44,16 @@ export function reportConclusion(content: string): string | null {
     && !/[#＃]|如果|假设|例如|示例|[“”「」]/.test(sentence))?.trim() ?? null;
 }
 
+export function candidateEmphasis(summary?: string): "primary" | "backup" | "standard" {
+  // Use explicit wording in the saved per-item judgment. Its position and
+  // price alone do not establish priority, and a condition is not a ranking.
+  const lead = evidenceText(summary)?.split(/[。！？\n]/u)[0] ?? "";
+  if (/(?:可作|可作为|仅作|仅作为|列为)(?:后备|备选)|\bonly as a (?:backup|fallback)\b/i.test(lead)) return "backup";
+  if (/的优先核对项|值得优先核对|建议优先核对|\b(?:prioriti[sz]e verifying|worth checking first)\b/i.test(lead)
+    && !/不(?:再|宜|应|建议|值得)?优先|暂不优先|不值得|\b(?:not|no longer|never|don['’]t)\b/iu.test(lead)) return "primary";
+  return "standard";
+}
+
 export function overviewReport(data: ProjectOverview) {
   const report = data.report;
   const ids = reportCandidateIds(report);
@@ -51,8 +61,12 @@ export function overviewReport(data: ProjectOverview) {
   const study = report ? data.studies.find(value => value.state === "completed" && ["initial", "incremental", "integration"].includes(value.kind)
     && (report.study_id !== undefined ? value.id === report.study_id : value.snapshot_at === report.snapshot_at && value.result?.content === report.content)) : undefined;
   const research = study?.result?.research;
-  const candidates = (ids ?? []).slice(0, 3).map(id => ({ id, card: data.cards.find(card => card.listing_id === id),
-    assessment: research?.assessments.find(item => item.listing_id === id) }));
+  const candidates = (ids ?? []).map(id => {
+    const assessment = research?.assessments.find(item => item.listing_id === id);
+    const emphasis = candidateEmphasis(assessment?.summary);
+    return { id, card: data.cards.find(card => card.listing_id === id), assessment,
+      emphasis: emphasis === "primary" && !["consider", "conditional"].includes(assessment?.conclusion ?? "") ? "standard" : emphasis };
+  });
   const relevant = ids === null ? [] : research?.assessments.filter(item => ids.length ? ids.includes(item.listing_id) : true) ?? [];
   const concerns = relevant.flatMap(item => item.judgments.filter(judgment => judgment.status !== "MET" && evidenceText(judgment.reason)).map(judgment => ({
     listingId: item.listing_id, ...judgment, criterion: research?.criteria.find(criterion => criterion.criterion_id === judgment.criterion_id),

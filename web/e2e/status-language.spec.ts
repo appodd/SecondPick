@@ -69,7 +69,7 @@ test("automatic research enabled and an existing report never imply a running ta
   await page.goto("/projects/10");
   await page.locator("summary").filter({hasText:"运行详情"}).click();
   await expect(page.getByText("本项目研究当前空闲", { exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "目前，应该怎样选？" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "你的选购判断" })).toBeVisible();
   await page.screenshot({ path: info.outputPath("research-idle.png"), fullPage: true });
 });
 

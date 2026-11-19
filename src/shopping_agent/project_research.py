@@ -65,6 +65,9 @@ CREATE TABLE IF NOT EXISTS favorites (
  task_id INTEGER NOT NULL, listing_id INTEGER NOT NULL, created_at TEXT NOT NULL,
  PRIMARY KEY(task_id,listing_id));
 CREATE TABLE IF NOT EXISTS read_cursors (task_id INTEGER PRIMARY KEY, report_id INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS finding_reads (
+ task_id INTEGER NOT NULL, finding_id INTEGER NOT NULL,
+ PRIMARY KEY(task_id,finding_id));
 CREATE TABLE IF NOT EXISTS windows (
  monitor_id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, name TEXT NOT NULL,
  mode TEXT NOT NULL, duration_seconds INTEGER, created_at TEXT NOT NULL);
@@ -94,6 +97,8 @@ class ProjectResearch:
             conn.executescript(SCHEMA + goals.SCHEMA + evidence_research.SCHEMA)
             if 'finding_id' not in {r['name'] for r in conn.execute('PRAGMA table_info(read_cursors)')}:
                 conn.execute('ALTER TABLE read_cursors ADD COLUMN finding_id INTEGER NOT NULL DEFAULT 0')
+            from shopping_agent.project_delete import install_fence
+            install_fence(conn)
 
     @contextmanager
     def db(self):
@@ -546,14 +551,22 @@ class ProjectResearch:
             investigation_holds = held_tasks(source,include_review=False)
         with self.db() as conn:
             task_ids = [r[0] for r in conn.execute("SELECT DISTINCT task_id FROM studies WHERE state='queued'")]
+        latest_signatures = {}
         for task_id in task_ids:
-            self.goal(task_id)  # Bind restored legacy requests before claiming, never re-snapshot.
-        latest_signatures={t:{c['listing_id']:self.signature(c) for c in self.cards(t)} for t in task_ids}
+            try:
+                self.goal(task_id)  # Bind restored legacy requests before claiming, never re-snapshot.
+                latest_signatures[task_id] = {c['listing_id']: self.signature(c) for c in self.cards(task_id)}
+            except (ValueError, sqlite3.IntegrityError):
+                with self.db() as conn:
+                    if not conn.execute('SELECT 1 FROM project_deletions WHERE task_id=?', (task_id,)).fetchone():
+                        raise
         from shopping_agent.codex_runtime import CodexRequest
         with self.db() as conn:
             conn.execute('BEGIN IMMEDIATE')
             for task_id in task_ids:
-                goal_calibration.retire_queued(conn,task_id,goals.current(conn,task_id)['revision'],self.clock)
+                current = goals.current(conn, task_id)
+                if current is not None:
+                    goal_calibration.retire_queued(conn, task_id, current['revision'], self.clock)
             for pending in conn.execute("SELECT * FROM studies WHERE state='queued' AND kind IN ('reassessment','integration')").fetchall():
                 if any(latest_signatures.get(pending['task_id'],{}).get(i)!=s for i,s in json.loads(pending['versions_json'])):
                     conn.execute("UPDATE studies SET state='superseded',error='证据再次变化，未执行过时快照；等待合并最新证据',finished_at=? WHERE id=?",(self.clock(),pending['id']))
@@ -643,6 +656,38 @@ class ProjectResearch:
                         if ids:
                             conn.execute('INSERT INTO findings(task_id,report_id,kind,summary,listing_ids_json,created_at) VALUES(?,?,?,?,?,?)',
                                 (row['task_id'],report.lastrowid,kind,f'{summary}：{len(ids)} 件',json.dumps(sorted(ids)),self.clock()))
+                    if previous:
+                        old_order = [i for i in json.loads(previous['candidate_ids_json']) if i in after]
+                        new_order = [i for i in result.candidate_ids if i in before]
+                        if old_order != new_order:
+                            conn.execute('INSERT INTO findings(task_id,report_id,kind,summary,listing_ids_json,created_at) VALUES(?,?,?,?,?,?)',
+                                (row['task_id'],report.lastrowid,'candidate_reordered','报告中的候选顺序有变化',json.dumps(new_order),self.clock()))
+                        prior_result = conn.execute('SELECT result_json FROM studies WHERE id=?',
+                                                    (previous['study_id'],)).fetchone()
+                        try:
+                            prior_research = AnswerResult.model_validate_json(prior_result[0]).research if prior_result and prior_result[0] else None
+                        except ValueError:
+                            prior_research = None  # Legacy results may lack a compatible assessment schema.
+                        current_criteria = {c.criterion_id: (c.description, c.priority)
+                                            for c in result.research.criteria} if result.research else {}
+                        comparable = {c.criterion_id for c in prior_research.criteria
+                                      if current_criteria.get(c.criterion_id) == (c.description, c.priority)} if prior_research else set()
+                        prior_judgments = {
+                            (item.listing_id, judgment.criterion_id): judgment.status
+                            for item in prior_research.assessments
+                            for judgment in item.judgments if judgment.criterion_id in comparable
+                        } if prior_research else {}
+                        risks = set()
+                        for item in result.research.assessments if result.research else ():
+                            if item.listing_id not in before | after:
+                                continue
+                            for judgment in item.judgments:
+                                old = prior_judgments.get((item.listing_id, judgment.criterion_id))
+                                if old and old != judgment.status:
+                                    risks.add(item.listing_id)
+                        if risks:
+                            conn.execute('INSERT INTO findings(task_id,report_id,kind,summary,listing_ids_json,created_at) VALUES(?,?,?,?,?,?)',
+                                (row['task_id'],report.lastrowid,'candidate_risk_changed','候选的条件判断有变化',json.dumps(sorted(risks)),self.clock()))
                     if not previous:
                         conn.execute('INSERT INTO findings(task_id,report_id,kind,summary,listing_ids_json,created_at) VALUES(?,?,?,?,?,?)',
                             (row['task_id'],report.lastrowid,'initial_report','首份有限样本研究报告已生成','[]',self.clock()))
@@ -723,9 +768,8 @@ class ProjectResearch:
             projected = projection(conn,task_id,cards,goal_snapshot['revision'],self.signature,goal_snapshot['budget'])
             research_work = research_selection.plan(conn,task_id,goal_snapshot,policy,cards,self.signature,self.clock)
             calibration_work = goal_calibration.plan(conn,task_id,goal_snapshot,policy,cards,self.signature,self.clock)
-            cursor = conn.execute('SELECT report_id FROM read_cursors WHERE task_id=?', (task_id,)).fetchone()
-            finding_cursor=conn.execute('SELECT finding_id FROM read_cursors WHERE task_id=?',(task_id,)).fetchone()
-            changes = [dict(r) for r in conn.execute('SELECT f.id,f.summary AS content,f.created_at,f.kind,f.listing_ids_json FROM findings f JOIN reports r ON r.id=f.report_id JOIN study_goal_bindings b ON b.study_id=r.study_id WHERE f.task_id=? AND (f.report_id>? OR f.id>?) AND b.goal_revision=? ORDER BY f.id DESC LIMIT 3', (task_id, cursor[0] if cursor else 0,finding_cursor[0] if finding_cursor else 0,goal_snapshot['revision']))]
+            changes = self._findings(conn, task_id, goal_snapshot['revision'],
+                                     current_report_id=current_report['id'] if current_report else None, unread=True, limit=3)
         evidence_work=evidence_research.plan(self,task_id,goal_snapshot,policy,cards)
         research_work=evidence_research.separate_followup(research_work,evidence_work)
         integration_work=evidence_research.integration(self,task_id,goal_snapshot,cards)
@@ -800,13 +844,54 @@ class ProjectResearch:
         return dict(seller_id=seller_id,profile=json.loads(seller['profile_json']),result=json.loads(seller['result_json']) if seller['result_json'] else None,
             fresh=fresh,observed_at=seller['observed_at'],researched_at=seller['researched_at'])
 
-    def mark_read(self, task_id, report_id):
+    @staticmethod
+    def _findings(conn, task_id, revision, *, current_report_id=None, unread=False, before_id=None, limit=20):
+        # Honor existing cursors. New acknowledgements are per finding because
+        # the overview intentionally shows important changes out of ID order.
+        seen = """CASE WHEN a.finding_id IS NOT NULL OR
+                    (f.report_id<=COALESCE(c.report_id,0) AND f.id<=COALESCE(c.finding_id,0))
+                    THEN 1 ELSE 0 END"""
+        candidate_kinds = "('candidate_entered','candidate_exited','candidate_reordered','candidate_risk_changed')"
+        priority = f"""CASE WHEN f.report_id=:current_report AND f.kind IN {candidate_kinds} THEN 0
+                     WHEN f.report_id=:current_report AND f.kind='evidence_reassessed' AND EXISTS (
+                        SELECT 1 FROM report_members m JOIN json_each(f.listing_ids_json) i ON i.value=m.listing_id
+                        WHERE m.report_id=f.report_id) THEN 1
+                     WHEN f.kind IN {candidate_kinds} THEN 2
+                     WHEN f.kind='evidence_reassessed' THEN 3 ELSE 4 END,""" if unread else ""
+        rows = conn.execute(f"""
+            SELECT f.id,f.report_id,f.summary AS content,f.created_at,f.kind,f.listing_ids_json,{seen} AS read
+            FROM findings f JOIN reports r ON r.id=f.report_id
+            JOIN study_goal_bindings b ON b.study_id=r.study_id
+            LEFT JOIN read_cursors c ON c.task_id=f.task_id
+            LEFT JOIN finding_reads a ON a.task_id=f.task_id AND a.finding_id=f.id
+            WHERE f.task_id=:task AND b.goal_revision=:revision
+              AND (:before IS NULL OR f.id<:before) AND (:unread=0 OR ({seen})=0)
+            ORDER BY {priority} f.id DESC LIMIT :limit
+            """, dict(task=task_id, revision=revision, before=before_id, unread=unread, limit=limit,
+                      current_report=current_report_id))
+        return [dict(row) for row in rows]
+
+    def finding_history(self, task_id, before_id=None):
+        self.require(task_id)
+        with self.db() as conn:
+            goal = goals.current(conn, task_id)
+            rows = self._findings(conn, task_id, goal['revision'], before_id=before_id, limit=21) if goal else []
+        return {'items': rows[:20], 'next_before_id': rows[19]['id'] if len(rows)>20 else None}
+
+    def mark_read(self, task_id, report_id, finding_ids=()):
         self.require(task_id)
         with self.db() as conn:
             if not conn.execute('SELECT 1 FROM reports WHERE task_id=? AND id=?', (task_id, report_id)).fetchone():
                 raise ValueError('报告不属于当前项目。')
-            finding=conn.execute('SELECT COALESCE(MAX(id),0) FROM findings WHERE task_id=?',(task_id,)).fetchone()[0]
-            conn.execute('INSERT INTO read_cursors(task_id,report_id,finding_id) VALUES(?,?,?) ON CONFLICT(task_id) DO UPDATE SET report_id=MAX(report_id,excluded.report_id),finding_id=MAX(finding_id,excluded.finding_id)', (task_id, report_id,finding))
+            ids = set(finding_ids)
+            if ids:
+                placeholders = ','.join('?' for _ in ids)
+                found = {row[0] for row in conn.execute(
+                    f'SELECT id FROM findings WHERE task_id=? AND id IN ({placeholders})', (task_id, *ids))}
+                if found != ids:
+                    raise ValueError('变化记录不属于当前项目。')
+                conn.executemany('INSERT OR IGNORE INTO finding_reads VALUES(?,?)',
+                                 [(task_id, finding_id) for finding_id in ids])
         return {'report_id': report_id}
 
     def control(self, task_id, action):
@@ -826,6 +911,8 @@ class ProjectResearch:
         return {'action': action}
 
     def start(self):
+        from shopping_agent.project_delete import recover_cleanup
+        recover_cleanup(self)
         with self.db() as conn:
             # Keep the exact failed input available for an explicit retry.
             conn.execute("UPDATE studies SET state='failed',error='服务重启，研究中断，可重试原快照',finished_at=? WHERE state='running'", (self.clock(),))

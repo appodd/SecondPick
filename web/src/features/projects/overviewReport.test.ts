@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ProjectOverview, Report } from "../../api/projectClient";
-import { overviewReport, reportCandidateIds, reportConclusion } from "./overviewReport";
+import { candidateEmphasis, overviewReport, reportCandidateIds, reportConclusion } from "./overviewReport";
 
 const research = { criteria: [{ criterion_id: "repair", priority: "hard", description: "维修史" }], assessments: [
   { listing_id: 1, conclusion: "conditional", summary: "可以继续核实第一件。", judgments: [{ criterion_id: "repair", status: "UNKNOWN", reason: "第一件缺维修记录", source_type: "missing", evidence_refs: [] }] },
@@ -39,6 +39,14 @@ describe("overview report evidence projection", () => {
     const value = overviewReport(data());
     expect(value.candidates[0].assessment?.summary).toBe("可以继续核实第一件。");
     expect(value.concerns.map(item => item.reason)).toEqual(["第二件维修记录相互冲突", "第一件缺维修记录"]);
+  });
+  it("uses explicit priority and backup wording without assuming positions or a fixed count", () => {
+    expect(candidateEmphasis("这件可作后备，需要确认配件。")).toBe("backup");
+    expect(candidateEmphasis("价格较低，值得优先核对实物。")).toBe("primary");
+    expect(candidateEmphasis("这件不建议优先核对。")).toBe("standard");
+    expect(candidateEmphasis("Not worth checking first.")).toBe("standard");
+    const value = data(); value.report!.candidate_ids_json = "[4,1,2,3]";
+    expect(overviewReport(value).candidates.map(item => [item.id, item.emphasis])).toEqual([[4,"standard"],[1,"standard"],[2,"standard"],[3,"standard"]]);
   });
   it("does not attribute unrelated selected questions or newer batches to the current report", () => {
     const value = data(); value.report!.study_id = 99;

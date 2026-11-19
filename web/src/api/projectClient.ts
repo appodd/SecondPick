@@ -62,6 +62,15 @@ export interface Report {
   created_at: string;
   limited: number;
 }
+export interface ProjectFinding {
+  id: number;
+  report_id?: number;
+  content: string;
+  created_at: string;
+  kind?: string;
+  listing_ids_json?: string;
+  read?: number;
+}
 export interface ProjectOverview {
   market?: ProjectMarket;
   evidence_work?: { gate: string; reason: string; batch_limit: number; listing_ids: number[];
@@ -94,7 +103,7 @@ export interface ProjectOverview {
   eligible: number;
   pending: number;
   report: Report | null;
-  changes: { id: number; content: string; created_at: string }[];
+  changes: ProjectFinding[];
   favorites: number[];
   studies: Study[];
 }
@@ -145,6 +154,10 @@ const post = (body?: unknown): RequestInit => ({
   ...(body ? { body: JSON.stringify(body) } : {}),
 });
 export const projectApi = {
+  remove: (id: number, expected_title: string) =>
+    request<{ id: number; deleted: true }>(path(id), {
+      ...post({ expected_title, confirmed: true }), method: "DELETE",
+    }),
   seller: (id: number, listing: number) =>
     request<SellerProfile>(`${path(id)}/listings/${listing}/seller`),
   studySeller: (id: number, listing: number) =>
@@ -181,8 +194,10 @@ export const projectApi = {
     request(`${path(id)}/favorites/${listing}`, {
       method: saved ? "PUT" : "DELETE",
     }),
-  read: (id: number, report: number) =>
-    request(`${path(id)}/read`, post({ report_id: report })),
+  findings: (id: number, before?: number) =>
+    request<{ items: ProjectFinding[]; next_before_id: number | null }>(`${path(id)}/findings${before ? `?before_id=${before}` : ""}`),
+  read: (id: number, report: number, findings: number[]) =>
+    request(`${path(id)}/read`, post({ report_id: report, finding_ids: findings })),
   control: (
     id: number,
     action: "pause" | "resume" | "complete_keep" | "complete_pause",

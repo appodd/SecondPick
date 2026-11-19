@@ -4,23 +4,19 @@ import { useLocation } from "react-router-dom";
 const sourceViews: Record<string, string> = { products: "返回商品列表", shortlist: "返回候选清单", overview: "返回研究概览", monitors: "返回监控任务", research: "返回 Agent 研究" };
 export function projectReturn(project: number, value: string | null, depth = 0, allowMarket = false): { href: string; label: string } {
   const fallback = { href: `/projects/${project}?view=products&display=table`, label: "返回商品列表" };
-  // The workspace center can legitimately link across projects; ordinary project sources cannot.
-  if (allowMarket && depth === 0 && value && value.length <= 4000) {
-    const match = value.match(/^\/projects\/([1-9]\d*)\?/), origin = Number(match?.[1]);
-    if (match && origin !== project && Number.isSafeInteger(origin) && new URL(value, "https://secondpick.local").searchParams.get("runtime") === "1") { const back = projectReturn(origin, value, depth + 1, true); return back.label === "返回运行中心" ? back : fallback; }
-  }
   if (depth > 2 || !value || value.length > 4000 || !value.startsWith(`/projects/${project}?`)) return fallback;
   const url = new URL(value, "https://secondpick.local");
   const view = url.searchParams.get("view") ?? "overview";
   if (url.origin !== "https://secondpick.local" || url.pathname !== `/projects/${project}` || !Object.hasOwn(sourceViews, view) || (!allowMarket && view === "products" && url.searchParams.get("display") === "market")) return fallback;
   // Copy only page presentation state, never an unrelated command or drawer parameter.
   const params = new URLSearchParams({ view });
-  for (const key of ["display", "q", "state", "sort", "match", "ai", "page", "fields", "compare", ...(allowMarket ? ["marketFor", "market_model", "market_chip", "market_memory", "market_storage", "market_screen", "market_year", "monitor", "logs", "run", "logRound", "runtime"] : [])]) {
+  for (const key of ["display", "q", "state", "sort", "match", "ai", "page", "fields", "compare", ...(allowMarket ? ["marketFor", "market_model", "market_chip", "market_memory", "market_storage", "market_screen", "market_year", "monitor", "logs", "run", "logRound"] : [])]) {
     const item = url.searchParams.get(key);
     if (item !== null) params.set(key, item);
   }
   if (url.searchParams.has("returnTo")) params.set("returnTo", projectReturn(project, url.searchParams.get("returnTo"), depth + 1, allowMarket).href);
-  return { href: `${url.pathname}?${params}`, label: allowMarket && params.get("runtime") === "1" ? "返回运行中心" : allowMarket && params.get("display") === "market" ? "返回行情分析" : sourceViews[view] };
+  const anchor = view === "research" && /^#research-run-[1-9]\d*$/.test(url.hash) ? url.hash : "";
+  return { href: `${url.pathname}?${params}${anchor}`, label: allowMarket && params.get("display") === "market" ? "返回行情分析" : sourceViews[view] };
 }
 /** Exact safe project view for a detour to settings or the legacy workbench. */
 export function entryHref(project: number, target: string, source: string) {
@@ -46,7 +42,7 @@ export function useContextHref(project: number) {
 }
 export function useEntryHref(project: number) {
   const location = useLocation();
-  return (target: string) => entryHref(project, target, `${location.pathname}${location.search || "?view=overview"}`);
+  return (target: string) => entryHref(project, target, `${location.pathname}${location.search || "?view=overview"}${location.hash}`);
 }
 
 function scrollKey(pathname: string, search: string) {

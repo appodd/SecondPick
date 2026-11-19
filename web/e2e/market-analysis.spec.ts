@@ -158,7 +158,7 @@ test("shortlist and overview return to their origin while a direct or unsafe URL
   await page.goto("/projects/10?view=overview");
   await page.getByRole("link", { name: "查看挂牌行情", exact: true }).click();
   await page.getByRole("link", { name: "返回研究概览", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "目前，应该怎样选？", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "你的选购判断", exact: true })).toBeVisible();
   for (const extra of ["", "&returnTo=https%3A%2F%2Fexample.com", "&returnTo=%2Fprojects%2F999%3Fview%3Dshortlist"]) {
     await page.goto(`/projects/10?view=products&display=market&marketFor=101${extra}`);
     const back = page.getByRole("link", { name: "返回商品列表", exact: true });
@@ -171,7 +171,7 @@ test("shortlist and overview return to their origin while a direct or unsafe URL
 test("overview all-candidates entry returns to overview, including a nested market visit and refresh", async ({ page }) => {
   const data = await fixture(page);
   await page.goto("/projects/10?view=overview");
-  const all = page.getByRole("main").getByRole("button", { name: "候选清单", exact: true });
+  const all = page.getByRole("main").getByRole("button", { name: "比较候选商品", exact: true });
   await all.scrollIntoViewIfNeeded();
   const before = await page.evaluate(() => window.scrollY);
   await all.click();
@@ -186,12 +186,12 @@ test("overview all-candidates entry returns to overview, including a nested mark
   await page.getByRole("link", { name: "返回候选清单", exact: true }).click();
   await expect(page.getByRole("checkbox", { name: /^对比 / }).first()).toBeChecked();
   await page.getByRole("link", { name: "返回研究概览", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "目前，应该怎样选？", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "你的选购判断", exact: true })).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(before, 0);
   await page.goBack();
   await expect(page.getByRole("link", { name: "返回研究概览", exact: true })).toBeVisible();
   await page.goForward();
-  await expect(page.getByRole("heading", { name: "目前，应该怎样选？", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "你的选购判断", exact: true })).toBeVisible();
   await page.getByRole("navigation", { name: "当前项目" }).getByRole("button", { name: "候选清单", exact: true }).click();
   await expect(page.getByRole("link", { name: "返回研究概览", exact: true })).toHaveCount(0);
   expect(data.writes).toEqual([]);

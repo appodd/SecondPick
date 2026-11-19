@@ -10,3 +10,7 @@ export function rememberWorkspace(source: string) {
   if (safe === "/") return;
   try { sessionStorage.setItem(key, safe); } catch { /* Explicit returnTo still works. */ }
 }
+export function forgetWorkspaceProject(project: number) {
+  if (!rememberedWorkspace().startsWith(`/projects/${project}?`)) return;
+  try { sessionStorage.removeItem(key); } catch { /* Storage may be unavailable. */ }
+}

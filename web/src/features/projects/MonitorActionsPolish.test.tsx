@@ -41,3 +41,21 @@ it('offers confirmed rerun for an exhausted paused once scope without using resu
 it('continues an unfinished once scope with remaining rounds',async()=>{const control=vi.spyOn(monitorApi,'control').mockResolvedValue({...m,state:'waiting'});mount({...m,state:'paused',rounds:0},{mode:'once',runs:[{state:'paused'}]} as unknown as WindowMonitor);fireEvent.click(screen.getByRole('button',{name:'继续采集'}));await screen.findByRole('status');expect(control).toHaveBeenCalledWith(1,9,'resume')});
 it.each([['http_error','请先登录闲鱼并验证；本次未启动采集。'],['login_required','登录已失效']])('offers account settings for %s and retains the monitor return path',async(code,message)=>{vi.spyOn(projectApi,'rerun').mockRejectedValue(new ApiError({status:409,code,message}));mount();fireEvent.click(screen.getByRole('button',{name:'重新采集'}));const link=await screen.findByRole('link',{name:'前往闲鱼账户设置 →'});const url=new URL(link.getAttribute('href')!,'http://localhost');expect(url.pathname).toBe('/settings');expect(url.searchParams.get('section')).toBe('xianyu');expect(url.searchParams.get('returnTo')).toBe('/projects/1?view=monitors');expect(screen.getByRole('alert')).toHaveTextContent(message)});
 it('does not send unrelated failures to account settings',async()=>{vi.spyOn(projectApi,'rerun').mockRejectedValue(new ApiError({status:500,code:'server_error',message:'保存失败，请稍后重试'}));mount();fireEvent.click(screen.getByRole('button',{name:'重新采集'}));await screen.findByRole('alert');expect(screen.queryByRole('link',{name:'前往闲鱼账户设置 →'})).toBeNull()});
+
+it.each(["resume", "rerun"] as const)("links a manual verification conflict to Xianyu settings after %s", async action => {
+  const message = "账号需要人工登录验证，安全限制尚未解除。";
+  const control = vi.spyOn(monitorApi, "control");
+  const rerun = vi.spyOn(projectApi, "rerun");
+  const failure = new ApiError({status: 409, code: "http_error", message});
+  const request = action === "resume" ? control : rerun;
+  request.mockRejectedValue(failure);
+
+  const window = {mode: "ongoing", runs: [{state: action === "resume" ? "paused" : "failed"}]} as unknown as WindowMonitor;
+  mount({...m, state: action === "resume" ? "paused" : "needs_attention", max_rounds: 3}, window);
+  fireEvent.click(action === "resume" ? screen.getByRole("switch") : screen.getByRole("button", {name: "重新启动监控"}));
+  const link = await screen.findByRole("link", {name: "人工登录验证 →"});
+  expect(screen.getByRole("alert")).toHaveTextContent(message);
+  expect(link).toHaveAttribute("href", "/settings?section=xianyu&returnTo=%2Fprojects%2F1%3Fview%3Dmonitors");
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(action === "resume" ? rerun : control).not.toHaveBeenCalled();
+});

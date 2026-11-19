@@ -233,7 +233,7 @@ test('persisted research, favorites, comparison and project creation stay separa
   await page.getByRole('checkbox',{name:/^选择 /}).first().check();await page.getByRole('button',{name:'AI 分析选中商品'}).click();
   const agent=page.getByRole('complementary',{name:'SecondPick Agent 对话栏'});
   await agent.getByRole('textbox',{name:'给 Agent 的指令'}).fill('深入调查这件商品');await agent.getByRole('button',{name:'发送',exact:true}).click();
-  await agent.getByRole('button',{name:'确认并创建研究任务'}).click();await expect(agent).toContainText(/研究 #\d+ 已创建/);
+  await agent.getByRole('button',{name:'确认并创建研究任务'}).click();await expect(agent).toContainText(/研究 #\d+\s+已创建/);
   await agent.getByRole('link',{name:'查看任务与结果 →'}).click();
   await expect(page.getByRole('heading',{name:/研究 #\d+ · 指定范围/})).toBeVisible();
   await expect(page.locator('.sp-research-history-card').first().getByText('本次研究已完成',{exact:true})).toBeVisible({timeout:15000});

@@ -10,7 +10,7 @@ from shopping_agent.codex_runtime import (
 )
 from shopping_agent.conversation_service import ConversationService
 from shopping_agent.conversation_store import (
-    ActionRequestInput, InvalidActionRequestError, OperationStateError, PreferenceRevisionConflictError,
+    ActionRequestInput, InvalidActionRequestError, OperationStateError, PreferenceRevisionConflictError, RecordNotFoundError,
 )
 from shopping_agent.web.services import WorkbenchService
 from shopping_agent.assessment import Criterion, evidence_signature, input_refs, read_standards
@@ -43,6 +43,10 @@ class OperationCoordinator:
             worker = threading.Thread(target=self._run, args=(operation_id,), daemon=True)
             self._workers[operation_id] = worker
             worker.start()
+
+    def worker_ids(self) -> tuple[int, ...]:
+        # Snapshot only. Do not take a coordinator lock while holding a DB write lock.
+        return tuple(self._workers.copy())
 
     def _stage(self, operation_id: int, stage: str) -> None:
         with self._lock:
@@ -267,7 +271,7 @@ class OperationCoordinator:
                         analysis=result.analysis, search_query=result.search_query, max_pages=result.max_pages),
                         expected_preference_revision_id=request.task.preference_revision_id,
                         expected_check_signature=request.check_context_signature)
-        except OperationStateError:
+        except (OperationStateError, RecordNotFoundError):
             pass  # A cancellation or completion already won the transaction.
         except Exception as exc:
             if isinstance(exc, CodexCancelledError):
@@ -300,7 +304,7 @@ class OperationCoordinator:
                 try:
                     self.store.transition_with_event(operation_id, {"queued", "running"}, state,
                                                      error_code=code, error_detail=detail)
-                except OperationStateError:
+                except (OperationStateError, RecordNotFoundError):
                     pass
         finally:
             with self._lock:

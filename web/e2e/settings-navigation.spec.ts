@@ -57,9 +57,7 @@ test("settings preserves the mounted workspace rail, selected project, source an
   await rail.getByRole("navigation", { name: "当前项目", exact: true }).getByRole("button", { name: "监控任务", exact: true }).click();
   await expect(page).toHaveURL(/projects\/10\?view=monitors$/);
   await rail.getByRole("link", { name: "设置", exact: true }).click();
-  await rail.getByRole("button", { name: "运行中心", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "工作空间运行概况", exact: true })).toBeVisible();
-  await page.keyboard.press("Escape");
+  await expect(rail.getByRole("button", { name: "运行中心", exact: true })).toHaveCount(0);
   await page.goto("/settings"); // Direct URL uses the last safe project context.
   await expect(rail.locator('[data-runtime-project="10"]')).toHaveClass("active");
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)).toBe(false);

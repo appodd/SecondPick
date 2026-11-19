@@ -189,11 +189,11 @@ def test_timestamp_price_only_or_no_new_fact_does_not_spend_ai(research):
 
 def test_post_read_item_changes_are_visible_without_rewriting_report(research):
     ids=seed(research);before=research.overview(research.task_id)
-    research.mark_read(research.task_id,before['report']['id'])
+    research.mark_read(research.task_id,before['report']['id'],[item['id'] for item in before['changes']])
     changed(research,ids[0]);research.enqueue(research.task_id,automatic=True);research.execute_next()
     view=research.overview(research.task_id)
     assert any(i['kind']=='evidence_reassessed' for i in view['changes'])
-    research.mark_read(research.task_id,before['report']['id'])
+    research.mark_read(research.task_id,before['report']['id'],[item['id'] for item in view['changes']])
     assert not research.overview(research.task_id)['changes']
 
 

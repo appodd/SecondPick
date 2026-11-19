@@ -1,12 +1,14 @@
 """Verified project endpoints; legacy /api/tasks contracts remain unchanged."""
 import json
+import sqlite3
 from typing import Literal, Annotated
 
-from fastapi import FastAPI, Request, HTTPException, Query, Depends
+from fastapi import FastAPI, Request, HTTPException, Path, Query, Depends
 from shopping_agent.config import AppConfig
 from shopping_agent.web.dependencies import get_config
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 from shopping_agent.codex_runtime import AnswerResult
+from shopping_agent.project_delete import ProjectCleanupPending, ProjectDeleteConflict, delete_project
 
 
 class Input(BaseModel):
@@ -96,6 +98,12 @@ class GoalUpdate(GoalInput):
 
 class ReadInput(Input):
     report_id: int = Field(gt=0)
+    finding_ids: list[Annotated[int, Field(gt=0)]] = Field(default_factory=list, max_length=20)
+
+
+class ProjectDeleteInput(Input):
+    expected_title: str = Field(min_length=1)
+    confirmed: StrictBool
 
 
 class GoalDraftContext(GoalInput):
@@ -259,6 +267,21 @@ def register_project_routes(app: FastAPI):
     def create_project(body: ProjectInput, request: Request):
         return service(request).create(**body.model_dump())
 
+    @app.delete('/api/projects/{task_id}')
+    def remove_project(task_id: Annotated[int, Path(gt=0, le=2**63-1)], body: ProjectDeleteInput, request: Request):
+        if not body.confirmed:
+            raise HTTPException(422, '请明确确认永久删除项目。')
+        try:
+            coordinator = getattr(request.app.state, 'coordinator', None)
+            return delete_project(service(request), task_id, body.expected_title,
+                                  operation_workers=coordinator.worker_ids if coordinator else lambda: ())
+        except ProjectDeleteConflict as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except ProjectCleanupPending as exc:
+            raise HTTPException(503, '项目数据库记录已清理，部分本地文件清理尚未完成。请重试。') from exc
+        except (sqlite3.Error, OSError, RuntimeError) as exc:
+            raise HTTPException(503, '项目删除未能完成，请稍后重试。') from exc
+
     @app.patch('/api/projects/{task_id}/goal')
     def update_goal(task_id: int, body: GoalUpdate, request: Request):
         from shopping_agent.project_goals import GoalConflict
@@ -321,9 +344,13 @@ def register_project_routes(app: FastAPI):
     def unfavorite(task_id: int, listing_id: int, request: Request):
         return service(request).favorite(task_id, listing_id, False)
 
+    @app.get('/api/projects/{task_id}/findings')
+    def findings(task_id: int, request: Request, before_id: int | None = Query(default=None, gt=0)):
+        return service(request).finding_history(task_id, before_id)
+
     @app.post('/api/projects/{task_id}/read')
     def read(task_id: int, body: ReadInput, request: Request):
-        return service(request).mark_read(task_id, body.report_id)
+        return service(request).mark_read(task_id, body.report_id, body.finding_ids)
 
     @app.post('/api/projects/{task_id}/research/{action}')
     def control(task_id: int, action: Literal['pause','resume','complete_keep','complete_pause'], request: Request):

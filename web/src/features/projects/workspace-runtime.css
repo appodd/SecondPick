@@ -1,5 +1,16 @@
-.sp-project-list > a > strong { display: block; font-size: 12px; line-height: 1.7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sp-project-list > a.active > strong{cursor:text}
+.sp-project-row > a > strong { display: block; font-size: 12px; line-height: 1.7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-project-row > a.active > strong{cursor:text}
+.sp-project-row { position: relative; min-width: 0; }
+.sp-shell .sp-project-row > a { padding-inline-end: 35px; }
+.sp-project-actions > summary { position: absolute; inset-inline-end: 5px; top: 5px; display: grid; place-items: center; width: 27px; height: 27px; border-radius: 5px; color: var(--sp-muted); cursor: pointer; list-style: none; }
+.sp-project-actions > summary::-webkit-details-marker { display: none; }
+.sp-project-actions > summary:hover,.sp-project-actions[open] > summary { background: #e6edf8; color: var(--sp-blue); }
+.sp-project-actions > summary:focus-visible { outline: 2px solid var(--sp-blue); }
+.sp-project-action-list { display: grid; padding: 4px; border: 1px solid var(--sp-line); border-radius: 8px; background: white; }
+.sp-shell .sp-project-action-list button { border: 0; text-align: start; background: transparent; min-height: 30px; padding: 4px 9px; font-size: 12px; }
+.sp-shell .sp-project-action-list button:hover { background: #f2f6fc; }
+.sp-shell .sp-project-delete { color: #a12c35; }
+.sp-project-management-title { overflow-wrap: anywhere; }
 .sp-project-renaming{padding:10px 12px;border:1px solid #e0e8ff;border-radius:10px;background:#eff3ff}
 .sp-project-name-editor{min-width:0}
 .sp-shell .sp-project-name-editor input{width:100%;min-width:0;padding:4px 6px;font-size:12px;line-height:1.7;border:1px solid var(--sp-blue);border-radius:5px;background:#fff;color:var(--sp-text,#172033)}
@@ -8,6 +19,8 @@
 .sp-project-runtime-badges { display: flex; gap: 5px 8px; flex-wrap: wrap; margin-top: 7px; }
 .sp-project-runtime-badges .sp-status { padding: 0; background: transparent; font-size: 10px; gap: 4px; }
 .sp-project-runtime-badges .sp-status svg { width: 11px; height: 11px; }
+.sp-project-runtime-badges .sp-project-status-quiet:is([data-kind=inactive], [data-kind=waiting]) { font-weight: 500; }
+.sp-project-runtime-badges .sp-project-status-quiet:is([data-kind=inactive], [data-kind=waiting]) svg { stroke-width: 1.75; }
 .sp-shell button.sp-runtime-more { font-size: 10px; padding: 5px 8px; }
 .sp-nav-group { border-top: 1px solid var(--sp-line); padding-top: 10px; margin-top: 6px; }
 .sp-nav-group .sp-side-label { margin-top: 0; letter-spacing: 0; }
@@ -17,20 +30,12 @@
 .sp-side .sp-nav-group nav button.active { color: #315dfa; background: #ebefff; font-weight: 650; }
 .sp-side .sp-nav-group nav button:focus-visible { outline: 2px solid #315dfa; outline-offset: 2px; }
 .sp-runtime-note { color: #8898ad; font-size: 10px; margin: 0; }
-.sp-workspace-runtime > .app-shell__drawer-trigger { display: none; }
-.sp-shell .sp-workspace-runtime .responsive-drawer { width: min(900px,100%); }
-.sp-runtime-body { padding: 24px; font-size: 12px; color: #71829b; line-height: 1.8; }
-.sp-runtime-body > p { margin-top: 0; }.sp-runtime-body button { font-size: 11px; }
-.sp-runtime-project { border: 1px solid #e3eaf2; border-radius: 12px; margin: 18px 0; padding: 18px; background: #fff; }
-.sp-runtime-project h3 { font-size: 15px; margin: 0 0 14px; }.sp-runtime-project h3 a { color: #253552; }
-.sp-runtime-project h4 { font-size: 12px; margin: 0 0 12px; color: #536680; }
-.sp-runtime-columns { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 20px; }
-.sp-runtime-columns > section { min-width: 0; overflow-wrap: anywhere; }.sp-runtime-columns .sp-execution { margin: 10px 0; padding: 12px; }
-.sp-runtime-columns .sp-execution p { font-size: 11px; }.sp-runtime-meta { font-size: 11px; }
-.sp-runtime-active { display: grid; gap: 10px; margin: 10px 0; }.sp-runtime-active > div { border-top: 1px solid #edf1f6; padding-top: 10px; }.sp-runtime-active .sp-execution { border: 0; background: transparent; padding: 0; }
-.sp-runtime-active p { font-size: 11px; color: #8898ad; }.sp-runtime-active .sp-status { font-size: 10px; }
-.sp-runtime-body details { border-top: 1px solid #e3eaf2; margin-top: 20px; padding-top: 15px; font-size: 11px; }.sp-runtime-body summary { cursor: pointer; }
-@media(max-width:700px) { .sp-runtime-body { padding: 16px; }.sp-runtime-columns { grid-template-columns: 1fr; }.sp-runtime-project { padding: 14px; }.sp-project-runtime-badges { white-space: normal; }.sp-nav-group { margin-top: 0; padding-top: 6px; }.sp-side .sp-nav-group nav button { width: auto; flex-shrink: 0; min-height: 36px; }.sp-side .sp-nav-group .sp-side-label { display: block; font-size: 10px; padding: 2px 0 5px; }.sp-side .sp-nav-group nav[aria-label="全局工作空间"] svg { display: block; } }
+@media(max-width:700px) {
+  .sp-project-runtime-badges { white-space: normal; }
+  .sp-nav-group { margin-top: 0; padding-top: 6px; }
+  .sp-side .sp-nav-group nav button { width: auto; flex-shrink: 0; min-height: 36px; }
+  .sp-side .sp-nav-group .sp-side-label { display: block; font-size: 10px; padding: 2px 0 5px; }
+}
 
 /* Projects keep their natural size and only shrink when needed; the footer absorbs spare space. */
 @media(min-width:769px) {
@@ -79,8 +84,8 @@
   .sp-project-entry .sp-mobile-project { flex: 1; width: 0; min-width: 0; margin: 0; }
   .sp-side .sp-project-entry .sp-new { width: auto; flex-shrink: 0; margin: 0; font-size: 11px; padding: 6px 8px; }
   .sp-side .sp-project-entry .sp-side-label,.sp-side .sp-nav-group .sp-side-label { display: none; }
-  .sp-side > .sp-nav-group[aria-labelledby="workspace-nav-label"],.sp-side > .ss-sidebar-bottom,.sp-side .sp-legacy { display: none; }
-  .sp-side.sp-mobile-expanded > .sp-nav-group[aria-labelledby="workspace-nav-label"],.sp-side.sp-mobile-expanded > .ss-sidebar-bottom,.sp-side.sp-mobile-expanded .sp-legacy { display: block; }
+  .sp-side > .ss-sidebar-bottom,.sp-side .sp-legacy { display: none; }
+  .sp-side.sp-mobile-expanded > .ss-sidebar-bottom,.sp-side.sp-mobile-expanded .sp-legacy { display: block; }
   .sp-side .sp-nav-group { border: 0; margin: 0; padding: 5px 0 0; }
   .sp-side .sp-nav-group nav { gap: 3px; }
   .sp-side .sp-nav-group nav button { padding: 7px 9px; min-height: 38px; }

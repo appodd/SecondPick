@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ipaddress
 import asyncio
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
@@ -26,6 +27,7 @@ from shopping_agent.web.project_routes import register_project_routes
 from shopping_agent.web.image_routes import register_image_routes
 from shopping_agent.web.vision_routes import register_vision_routes
 from shopping_agent.project_research import ProjectResearch
+from shopping_agent.project_delete import ProjectDeleteConflict, ProjectRequests
 from shopping_agent.monitoring import MonitorStore, MonitorCoordinator
 from shopping_agent.monitor_engine import GoofishEngine
 from shopping_agent.service_lease import ServiceLease
@@ -124,6 +126,7 @@ def create_app(config_path: Path, settings_path: Path) -> FastAPI:
                     raise errors[0]
 
     app = FastAPI(title="SecondPick Research Workbench", lifespan=lifespan)
+    project_requests = ProjectRequests()
     register_project_routes(app)
     from shopping_agent.web.project_chat_routes import register as register_project_chat
     register_project_chat(app)
@@ -146,6 +149,14 @@ def create_app(config_path: Path, settings_path: Path) -> FastAPI:
             return _error_response(403, "invalid_origin", "Origin must match the local service.")
         if request.method not in {"GET", "HEAD", "OPTIONS"} and request.headers.get("sec-fetch-site") == "cross-site":
             return _error_response(403, "invalid_origin", "Cross-site actions are not allowed.")
+        scope = re.match(r'^/api/(projects|tasks)/(\+?[0-9]{1,19})(/|$)', request.url.path)
+        if scope and request.method not in {"GET", "HEAD", "OPTIONS"}:
+            deleting = request.method == "DELETE" and scope[1] == "projects" and scope[3] == ""
+            try:
+                with project_requests.use(int(scope[2]), deleting=deleting):
+                    return await call_next(request)
+            except ProjectDeleteConflict as exc:
+                return _error_response(409, "project_delete_conflict", str(exc))
         return await call_next(request)
 
     @app.exception_handler(RequestValidationError)

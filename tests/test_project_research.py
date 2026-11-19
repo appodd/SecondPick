@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from shopping_agent.config import AppConfig
@@ -12,6 +13,7 @@ from shopping_agent.db import connect, create_search_run, attach_run_to_task, up
 from shopping_agent.monitoring import MonitorStore
 from shopping_agent.project_research import ProjectResearch
 from shopping_agent.web.app import create_app
+from shopping_agent.web.project_routes import register_project_routes
 
 
 class Runtime(CodexRuntime):
@@ -136,19 +138,62 @@ def test_rule_unknown_and_cross_project_boundaries(research):
         research.favorite(other,unknown,True)
 
 
-def test_read_cursor_is_persistent_and_monotonic(research):
+def test_finding_acknowledgements_survive_reload(research):
     ingest(research)
     research.enqueue(research.task_id)
     research.execute_next()
     before=research.overview(research.task_id)
     report=before['report']['id']
     assert before['changes']
-    research.mark_read(research.task_id,report)
+    research.mark_read(research.task_id, report, [item['id'] for item in before['changes']])
     reopened=ProjectResearch(research.config,research.runtime,research.monitors)
     assert reopened.overview(research.task_id)['changes']==[]
     other=reopened.create('另一个','相机',None,[],[],2,False)['id']
     with pytest.raises(ValueError):
         reopened.mark_read(other,report)
+
+
+def test_finding_priority_history_and_explicit_read_receipts(research):
+    listing = ingest(research)
+    research.enqueue(research.task_id)
+    research.execute_next()
+    task = research.task_id
+    initial = research.overview(task)
+    report = initial['report']['id']
+    initial_ids = {item['id'] for item in initial['changes']}
+    research.mark_read(task, report, initial_ids)
+
+    def add(conn, kind, ids=()):
+        return conn.execute(
+            'INSERT INTO findings(task_id,report_id,kind,summary,listing_ids_json,created_at) VALUES(?,?,?,?,?,?)',
+            (task, report, kind, kind, json.dumps(ids), research.clock()),
+        ).lastrowid
+
+    with research.db() as conn:
+        entered = add(conn, 'candidate_entered', [listing])
+        exited = add(conn, 'candidate_exited', [listing])
+        reassessed = add(conn, 'evidence_reassessed', [listing])
+        newest_generic = [add(conn, 'research_notice') for _ in range(23)][-1]
+    displayed = [item['id'] for item in research.overview(task)['changes']]
+    assert displayed == [exited, entered, reassessed]
+    with research.db() as conn:
+        concurrent = add(conn, 'candidate_risk_changed', [listing])
+
+    app = FastAPI()
+    app.state.project_research = research
+    register_project_routes(app)
+    with TestClient(app) as client:
+        url = f'/api/projects/{task}'
+        assert client.post(f'{url}/read', json={'report_id': report, 'finding_ids': displayed}).status_code == 200
+        first = client.get(f'{url}/findings').json()
+        second = client.get(f"{url}/findings?before_id={first['next_before_id']}").json()
+    assert [item['id'] for item in research.overview(task)['changes']][:2] == [concurrent, newest_generic]
+    assert len(first['items']) == 20 and second['next_before_id'] is None
+    assert first['items'][-1]['id'] > second['items'][0]['id']
+    assert {item['id'] for item in first['items'] + second['items'] if item['read']} == set(displayed) | initial_ids
+    with pytest.raises(ValueError):
+        research.mark_read(task, report, [concurrent, concurrent + 1])
+    assert research.overview(task)['changes'][0]['id'] == concurrent
 
 
 def test_timed_window_deadline_stops_dispatch_and_rerun_reuses_monitor(research):

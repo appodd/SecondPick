@@ -34,7 +34,7 @@ test("overview monitor and research drill-downs share the contextual return with
     await page.locator("summary").filter({hasText:"运行详情"}).click();
     await page.getByRole("button", { name, exact: true }).click();
     await page.getByRole("link", { name: "返回研究概览", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "目前，应该怎样选？", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "你的选购判断", exact: true })).toBeVisible();
   }
 });
 
@@ -45,13 +45,17 @@ test("overview quotes real conclusions and per-item findings while the full repo
   await page.locator("summary").filter({hasText:"运行详情"}).click();
   await expect(current.getByText("建议先核实机器状态，再确定交易对象。", { exact: true })).toBeVisible();
   await expect(page.getByText("配置描述值得继续核对，尚不能直接下单。", { exact: true })).toBeVisible();
+  await expect(current.locator(".sp-decision-risk")).toHaveText("待核实 维修情况");
+  await expect(page.locator(".sp-project-goal-compact details")).not.toHaveAttribute("open");
+  await expect(page.locator(".sp-overview-priority .sp-overview-changes")).toBeVisible();
+  await page.locator(".sp-overview-concerns summary").click();
   await expect(page.locator(".sp-overview-concerns").getByText("维修记录与实物情况仍待核实", { exact: true })).toBeVisible();
   await expect(current.getByText(/报告版本 1 的结尾/)).toHaveCount(0);
   const metrics = page.getByRole("region", { name: "项目运行概况" });
   await expect(metrics.getByText("等待下一轮", { exact: true })).toHaveAttribute("data-kind", "waiting");
   await expect(metrics.getByText("本项目研究当前空闲", { exact: true })).toHaveAttribute("data-kind", "waiting");
   await expect(metrics.getByText("35", { exact: true })).toBeVisible(); await expect(metrics.getByText("7", { exact: true })).toBeVisible();
-  await expect(metrics.getByText(/11 件仅批次概述/)).toBeVisible();
+  await expect(metrics.getByText(/11\s*件仅批次概述/)).toBeVisible();
   expect(await current.evaluate(node => getComputedStyle(node).overflowY)).not.toMatch(/auto|scroll/);
   await current.getByRole("button", { name: "阅读完整报告" }).click();
   const reader = page.getByRole("dialog", { name: "完整研究报告" });
@@ -81,7 +85,7 @@ test("no-report, active research, waiting collection and paused collection remai
 
 test("missing narrative summary is explicit and unrelated short answers never become report conclusions", async ({ page }) => {
   await overviewFixture(page, { narrative: true }); await page.goto("/projects/10");
-  await expect(page.getByText("报告开篇原文",{exact:true})).toBeVisible();
+  await expect(page.getByText("报告开篇原文",{exact:true})).toHaveCount(0);
   await expect(page.locator(".sp-overview-conclusion")).toHaveText("一段没有明确综合结论的长报告。");
   await expect(page.getByText(/尚无可归属的逐项推荐理由/)).toBeVisible();
   await page.locator(".sp-overview-candidate summary").first().click();

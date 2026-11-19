@@ -9,7 +9,7 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Sparkles, Layers, Plus, Settings, PanelsTopLeft } from "lucide-react";
+import { Sparkles, Layers, Plus, Settings } from "lucide-react";
 import { api } from "../../api/client";
 import { projectApi } from "../../api/projectClient";
 import { ListingEvidencePanel } from "../inspector/ListingEvidencePanel";
@@ -30,9 +30,11 @@ import "./projects.css";
 import "./workspace-polish.css";
 import { FirstRunEntry } from "../settings/Onboarding";
 import { StatusSnapshot } from "../../components/status/ExecutionStatus";
-import { ProjectRuntimeNavigation, WorkspaceRuntime } from "./WorkspaceRuntime";
+import { ProjectRuntimeNavigation } from "./WorkspaceRuntime";
+import { ProjectManagement, type ProjectManagementAction } from "./ProjectManagement";
+import type { TaskListResponse } from "../../api/types";
 import { contextHref, entryHref, useEntryHref, useViewScrollRestoration, workspaceReturn } from "./contextNavigation";
-import { rememberWorkspace, rememberedWorkspace } from "./workspaceLocation";
+import { forgetWorkspaceProject, rememberWorkspace, rememberedWorkspace } from "./workspaceLocation";
 import { GoalAdjustment, GoalContinuityProvider } from "./GoalContinuity";
 import { defaultAgentScope } from "./agentContext";
 import { ContextReturnLink } from "./ContextReturnLink";
@@ -52,8 +54,8 @@ export function ProjectWorkspace() {
   const navigate = useNavigate();
   const entry = useEntryHref(id);
   useEffect(() => {
-    if (projectId) rememberWorkspace(`${location.pathname}${location.search || "?view=overview"}`);
-  }, [projectId, location.pathname, location.search]);
+    if (projectId) rememberWorkspace(`${location.pathname}${location.search || "?view=overview"}${location.hash}`);
+  }, [projectId, location.pathname, location.search, location.hash]);
   const tasks = useQuery({
     queryKey: ["projects", "list"],
     queryFn: () => api.getTasks(100),
@@ -67,22 +69,52 @@ export function ProjectWorkspace() {
   });
   const [newProject, setNewProject] = useState(params.get("create") === "1");
   useEffect(() => {
-    if (params.get("create") === "1") {
-      setNewProject(true);
+    const create = params.get("create") === "1";
+    if (create || params.has("runtime")) {
       const next = new URLSearchParams(params);
-      next.delete("create");
-      setParams(next, { replace: true });
+      if (create) {
+        setNewProject(true);
+        next.delete("create");
+      }
+      // Discard the retired drawer flag without losing the project view or task anchor.
+      next.delete("runtime");
+      navigate({ pathname: location.pathname, search: next.toString(), hash: location.hash }, { replace: true, state: location.state });
     }
-  }, [params, setParams]);
+  }, [params, navigate, location.pathname, location.hash, location.state]);
   const [monitorDraft, setMonitorDraft] = useState(false);
   const [createdProject, setCreatedProject] = useState<{ id: number; title: string; goal: string }>();
   const [mobileMenu, setMobileMenu] = useState(false);
+  const [management, setManagement] = useState<ProjectManagementAction>();
   useEffect(() => { setMobileMenu(false); }, [location.pathname, view]);
   const [selected, setSelected] = useState<number[]>([]);
   const [listing, setListing] = useState<number>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const queryClient = useQueryClient();
+  async function projectUpdated(target: ProjectManagementAction) {
+    const taskId = target.task.id;
+    if (target.kind === "delete") {
+      await queryClient.cancelQueries({ queryKey: ["projects", "list"] });
+      const previous = queryClient.getQueryData<TaskListResponse>(["projects", "list"]);
+      const removed = previous?.items.some(task => task.id === taskId);
+      if (previous && removed) queryClient.setQueryData<TaskListResponse>(["projects", "list"], {
+        ...previous,
+        items: previous.items.filter(task => task.id !== taskId),
+        total_count: previous.total_count - 1,
+        returned_count: previous.returned_count - 1,
+      });
+      forgetWorkspaceProject(taskId);
+      if (id === taskId) {
+        const next = previous?.items.find(task => task.id !== taskId);
+        navigate(next ? `/projects/${next.id}` : "/", { replace: true });
+      }
+    }
+    setManagement(undefined);
+    void queryClient.invalidateQueries({ queryKey: ["projects", "list"] });
+    void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+    void queryClient.invalidateQueries({ queryKey: ["project", taskId] });
+    void queryClient.invalidateQueries({ queryKey: ["monitors", taskId] });
+  }
   const evidence = useQuery({
     queryKey: ["project", id, "evidence", listing],
     queryFn: () => api.getListingEvidence(id, listing!),
@@ -172,17 +204,8 @@ export function ProjectWorkspace() {
             {t("项目加载失败")}<button onClick={() => tasks.refetch()}>{t("重试")}</button>
           </p>
         ) : null}
-        <ProjectRuntimeNavigation tasks={tasks.data} active={id} returnHref={isSettings ? back.href : undefined} />
+        <ProjectRuntimeNavigation tasks={tasks.data} active={id} returnHref={isSettings ? back.href : undefined} manage={setManagement} />
         </div>
-        <section className="sp-nav-group" aria-labelledby="workspace-nav-label">
-          <div className="sp-side-label" id="workspace-nav-label">{t("全局工作空间")}</div>
-          <nav aria-label={t("全局工作空间")}>
-            <button className={`sp-runtime-entry${!isSettings && params.get("runtime") === "1" ? " active" : ""}`} aria-current={!isSettings && params.get("runtime") === "1" ? "page" : undefined} onClick={() => {
-              if (isSettings) { const target = new URL(back.href, "https://secondpick.local"); target.searchParams.set("runtime", "1"); navigate(`${target.pathname}${target.search}`); }
-              else { const next = new URLSearchParams(params); next.set("runtime", "1"); setParams(next); }
-            }}><PanelsTopLeft size={17} />{t("运行中心")}</button>
-          </nav>
-        </section>
         {id > 0 ? (
           <section className="sp-nav-group" aria-labelledby="project-nav-label">
             <div className="sp-side-label" id="project-nav-label">{t("当前项目")}</div>
@@ -192,8 +215,8 @@ export function ProjectWorkspace() {
               {group.items.map(([key, name, Icon]) => (
                 <button
                   key={key}
-                  aria-current={!isSettings && view === key && params.get("runtime") !== "1" ? "page" : undefined}
-                  className={!isSettings && view === key && params.get("runtime") !== "1" ? "active" : ""}
+                  aria-current={!isSettings && view === key ? "page" : undefined}
+                  className={!isSettings && view === key ? "active" : ""}
                   onClick={() => changeView(key)}
                 >
                   <Icon size={17} />
@@ -336,7 +359,8 @@ export function ProjectWorkspace() {
       </main>
       {data && !isSettings ? <GoalAdjustment data={data} hideTrigger /> : null}
       <SharedAgentPanel select={setListing} />
-      {params.get("runtime") === "1" ? <WorkspaceRuntime tasks={tasks.data} close={() => { const next = new URLSearchParams(params); next.delete("runtime"); setParams(next, { replace: true }); requestAnimationFrame(() => document.querySelector<HTMLElement>(".sp-runtime-entry")?.focus()); }} /> : null}
+      {management && <ProjectManagement key={`${management.task.id}:${management.kind}`} target={management}
+        close={() => setManagement(undefined)} updated={target => void projectUpdated(target)} />}
       {listing !== undefined ? (
         <ResponsiveDrawer
           title={t("商品与卖家证据")}

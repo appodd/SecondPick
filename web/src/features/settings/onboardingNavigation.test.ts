@@ -11,9 +11,9 @@ describe("onboarding navigation context", () => {
   it.each([null, "https://example.com", "//example.com/settings", "/onboarding", "/settings/other", "http://[", "/?create=1"])("rejects unsafe or unknown return destinations: %s", value => {
     expect(onboardingReturn(value)).toBe("/");
   });
-  it("keeps project views and runtime center, including a bare project URL", () => {
+  it("keeps project views and study anchors while discarding the retired runtime flag", () => {
     expect(onboardingReturn("/projects/3")).toBe("/projects/3?view=overview");
-    expect(onboardingReturn("/projects/3?view=research&runtime=1")).toBe("/projects/3?view=research&runtime=1");
+    expect(onboardingReturn("/projects/3?view=research&runtime=1#research-run-22")).toBe("/projects/3?view=research#research-run-22");
   });
   it("fresh review starts at zero; resume does not override saved progress", () => {
     const review = new URL(onboardingHref("review", "/settings?section=xianyu"), "https://secondpick.local");

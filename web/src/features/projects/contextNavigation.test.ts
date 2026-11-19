@@ -41,15 +41,16 @@ describe("project context navigation", () => {
     const back = workspaceReturn(new URL(href, "https://secondpick.local").searchParams.get("returnTo"));
     const params = new URL(back.href, "https://secondpick.local").searchParams;
     expect(back.label).toBe("返回行情分析"); expect(params.get("market_chip")).toBe("M2"); expect(params.get("marketFor")).toBe("101");
-    expect(projectReturn(10, "/projects/10?view=monitors&monitor=4&logs=4&run=9&setup=1", 0, true).href).toBe("/projects/10?view=monitors&monitor=4&logs=4&run=9");
+    expect(projectReturn(10, "/projects/10?view=monitors&monitor=4&logs=4&run=9&logRound=abc&setup=1&runtime=1", 0, true).href).toBe("/projects/10?view=monitors&monitor=4&logs=4&run=9&logRound=abc");
     expect(workspaceReturn("https://example.com/projects/10?view=overview").href).toBe("/");
     expect(workspaceReturn(null).label).toBe("返回工作台");
   });
-  it("allows a cross-project workspace return and keeps study anchors, without allowing ordinary cross-project sources", () => {
-    const href = entryHref(11, "/projects/11?view=research#research-run-22", "/projects/10?view=products&runtime=1");
-    const url = new URL(href, "https://secondpick.local");
-    expect(url.hash).toBe("#research-run-22");
-    expect(projectReturn(11, url.searchParams.get("returnTo"), 0, true).label).toBe("返回运行中心");
-    expect(projectReturn(11, "/projects/10?view=overview", 0, true).href).toBe("/projects/11?view=products&display=table");
+  it("drops cross-project runtime returns and keeps safe study anchors", () => {
+    const href = entryHref(11, "/settings", "/projects/11?view=research&runtime=1#research-run-22");
+    expect(workspaceReturn(new URL(href, "https://secondpick.local").searchParams.get("returnTo"))).toEqual({
+      href: "/projects/11?view=research#research-run-22", label: "返回 Agent 研究",
+    });
+    expect(projectReturn(11, "/projects/10?view=overview&runtime=1", 0, true).href).toBe("/projects/11?view=products&display=table");
+    expect(workspaceReturn("/projects/11?view=research#unknown").href).toBe("/projects/11?view=research");
   });
 });

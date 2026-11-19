@@ -76,8 +76,9 @@ class AutoCovers:
 
     def configure(self,task,enabled,expected_revision):
         if type(enabled) is not bool:raise ValueError('invalid_cover_setting')
-        self.activate();self.policy(task)
+        self.activate()
         with state_edit(self.config) as value:
+            self.policy(task)
             current=value['policies'].get(str(task),dict(enabled=True,revision=0,watermark=value['watermark']))
             if current['revision']!=expected_revision:raise ValueError('cover_setting_changed_refresh_required')
             if current['enabled']!=enabled:
@@ -149,7 +150,10 @@ class AutoCovers:
             if value is None:return False
             delay=max(3.,self.config.safety.xianyu_min_delay_ms/1000)
             if self.clock()-value['last_request']<delay:return False
-            job=next((j for j in value['jobs'].values() if j['state']=='queued' and value['policies'].get(str(j['task']),{'enabled':True})['enabled']),None)
+            with source_db(self.config) as conn:
+                job=next((j for j in value['jobs'].values()
+                          if j['state']=='queued' and value['policies'].get(str(j['task']),{'enabled':True})['enabled']
+                          and conn.execute('SELECT 1 FROM research_tasks WHERE id=?',(j['task'],)).fetchone()),None)
             if job is None:return False
             job.update(state='fetching',attempts=1);value['last_request']=self.clock();job=dict(job)
         try:

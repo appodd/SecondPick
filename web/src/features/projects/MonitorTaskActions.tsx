@@ -11,6 +11,8 @@ import { monitorExecution } from "../../components/status/statusModel";
 import { canToggleMonitor, monitorStartAction, startLabel, type MonitorTask } from "./monitorTasks";
 import { useEntryHref } from "./contextNavigation";
 
+const manualVerificationError = "账号需要人工登录验证，安全限制尚未解除。";
+
 export function MonitorTaskActions({ task, projectId, compact = false }: { task: MonitorTask; projectId: number; compact?: boolean }) {
   useLocale();
   const cache = useQueryClient();
@@ -50,7 +52,11 @@ export function MonitorTaskActions({ task, projectId, compact = false }: { task:
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : String(failure);
       setError(message);
-      setLoginHelp(failure instanceof ApiError && ['login_required','verification_required'].includes(failure.code) || /请先.*(?:登录闲鱼|验证闲鱼登录)/.test(message));
+      setLoginHelp(
+        message === manualVerificationError
+        || (failure instanceof ApiError && ["login_required", "verification_required"].includes(failure.code))
+        || /请先.*(?:登录闲鱼|验证闲鱼登录)/.test(message),
+      );
     }
     finally { submitting.current = false; setPendingAction(null); }
   }
@@ -75,6 +81,6 @@ export function MonitorTaskActions({ task, projectId, compact = false }: { task:
     {pending ? <p role="status">{t("正在提交操作，实际状态以后端返回为准…")}</p> : null}
     {!pending && feedback ? <p role="status">{uiText(feedback)}</p> : null}
     {unavailableReason ? <p className="sp-muted" role="note">{uiText(unavailableReason)}</p> : null}
-    {error ? <p role="alert" className="sp-error">{uiText(error)}{loginHelp ? <Link className="mt-error-link" to={entry('/settings?section=xianyu')}>{t("前往闲鱼账户设置 →")}</Link> : null}</p> : null}
+    {error ? <p role="alert" className="sp-error">{uiText(error)}{loginHelp ? <Link className="mt-error-link" to={entry('/settings?section=xianyu')}>{error === manualVerificationError ? t("人工登录验证 →") : t("前往闲鱼账户设置 →")}</Link> : null}</p> : null}
   </div>;
 }
