@@ -17,6 +17,7 @@ API_KINDS = {
     "mtop.idle.web.xyh.item.list": "seller_items",
     "mtop.idle.web.trade.rate.list": "seller_ratings",
 }
+VERIFICATION_WIDGET_SELECTORS = ("div.baxia-dialog-mask", "div.J_MIDDLEWARE_FRAME_WIDGET")
 
 
 class CollectionStopped(asyncio.CancelledError):
@@ -58,6 +59,58 @@ def request_metadata(request):
     return result
 
 
+def verification_frame_marker(page):
+    """Check already attached child frames for a hint. Never persist their names or URLs."""
+    try:
+        for frame in page.frames:
+            if frame.parent_frame is not None:
+                url = urlsplit(frame.url)
+                if any(token in f"{frame.name} {url.hostname or ''} {url.path}".lower()
+                       for token in ("baxia", "captcha", "j_middleware_frame_widget")):
+                    return True
+        return False
+    except Exception:
+        return None
+
+
+async def visible_verification_widget(page, kind):
+    for selector in VERIFICATION_WIDGET_SELECTORS:
+        if await page.locator(selector).is_visible():
+            try:
+                metadata = request_metadata(SimpleNamespace(url=page.url, post_data=None))
+            except (AttributeError, ValueError):
+                metadata = {}  # A diagnostic URL failure cannot suppress a visible challenge.
+            return {**metadata, "request_kind": kind, "signal": "verification_widget", "widget_selector": selector,
+                    "verification_frame_marker": verification_frame_marker(page)}
+    return None
+
+
+async def verification_widget_content(page, selector):
+    """Sample the matched container locally and return booleans only."""
+    try:
+        async with asyncio.timeout(.25):
+            evidence = await page.locator(selector).evaluate(r"""container => {
+                const controls = container.querySelectorAll(
+                    'input[autocomplete="one-time-code"], .nc_scale .btn_slide, [role="slider"][id^="nc_"]'
+                );
+                const visible = control => {
+                    const bounds = control.getBoundingClientRect();
+                    return bounds.width > 0 && bounds.height > 0 &&
+                        getComputedStyle(control).visibility === "visible";
+                };
+                if (!container.isConnected || !visible(container)) return {};
+                const prompt = /请(?:完成|进行)(?:安全)?验证|(?:滑动|拖动)滑块|请输入验证码|verify (?:that )?you are human|complete (?:the )?security verification|slide to verify/i;
+                return {
+                    verification_control_visible: Array.from(controls).some(visible),
+                    verification_prompt_visible: prompt.test((container.innerText || "").slice(0, 4096))
+                };
+            }""")
+        return {key: evidence[key] for key in ("verification_control_visible", "verification_prompt_visible")
+                if type(evidence.get(key)) is bool}
+    except Exception:
+        return {}  # A closed page or a timeout provides no evidence either way.
+
+
 class CollectionSafety:
     """One event-loop-owned latch shared by all browser contexts and dispatchers.
 
@@ -74,6 +127,8 @@ class CollectionSafety:
         self.observers = set()
         self.requests = OrderedDict()
         self.sequence = 0
+        self.requests_denied_after_latch = 0
+        self.widget_diagnostics = None
 
     def check(self):
         if self.error_code:
@@ -84,7 +139,7 @@ class CollectionSafety:
         if self.error_code:
             callback()
 
-    def latch(self, code, metadata=None, business_code=None):
+    def latch(self, code, metadata=None, business_code=None, *, widget_page=None):
         if code not in CONTROL_ERRORS:
             return
         first = self.error_code is None
@@ -109,8 +164,12 @@ class CollectionSafety:
             pass
         if raw.get("signal") == "verification_widget":
             safe["signal"] = raw["signal"]
+            if raw.get("widget_selector") in VERIFICATION_WIDGET_SELECTORS:
+                safe["widget_selector"] = raw["widget_selector"]
+            if type(raw.get("verification_frame_marker")) is bool:
+                safe["verification_frame_marker"] = raw["verification_frame_marker"]
         self.event = {"event": "collection_safety_stop", "error_code": code,
-                      "detected_at": now, "latched_at": now, **safe}
+                      "detected_at": now, "latched_at": now, "request_admissions_at_latch": self.sequence, **safe}
         if business_code == "FAIL_SYS_USER_VALIDATE":
             self.event["business_code"] = business_code
         # Lock first, report second. Diagnostics must never reopen the gate.
@@ -119,6 +178,8 @@ class CollectionSafety:
                 self.on_stop(self.event)
         except Exception:
             pass
+        if widget_page is not None and "widget_selector" in safe:
+            self.widget_diagnostics = asyncio.create_task(verification_widget_content(widget_page, safe["widget_selector"]))
         for callback in self.callbacks if first else ():
             try:
                 callback()
@@ -129,6 +190,7 @@ class CollectionSafety:
 
     async def route(self, route):
         if self.error_code:
+            self.requests_denied_after_latch += 1
             await route.abort()
             return
         self.sequence += 1
@@ -185,12 +247,11 @@ class CollectionSafety:
                     self.latch("login_required")
                     break
                 if url.hostname == "goofish.com" or (url.hostname or "").endswith(".goofish.com"):
-                    for selector in ("div.baxia-dialog-mask", "div.J_MIDDLEWARE_FRAME_WIDGET"):
-                        if await page.locator(selector).is_visible():
-                            kind = "seller_home" if url.path == "/personal" else "detail" if url.path == "/item" else "search"
-                            meta = request_metadata(SimpleNamespace(url=page.url, post_data=None))
-                            self.latch("verification_required", {**meta, "request_kind": kind, "signal": "verification_widget"})
-                            return
+                    kind = "seller_home" if url.path == "/personal" else "detail" if url.path == "/item" else "search"
+                    widget = await visible_verification_widget(page, kind)
+                    if widget:
+                        self.latch("verification_required", widget, widget_page=page)
+                        return
                 await asyncio.sleep(.2)
         except (Exception, asyncio.CancelledError):
             pass
@@ -206,3 +267,5 @@ class CollectionSafety:
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+        if self.widget_diagnostics is not None:
+            self.event.update(await self.widget_diagnostics)

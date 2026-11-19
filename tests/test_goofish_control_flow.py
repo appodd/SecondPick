@@ -95,12 +95,19 @@ def test_native_bug_reproduction_continues_after_validation(capsys):
     ("login", LoginRequiredError), ("login_timeout", LoginRequiredError)])
 def test_control_failure_exits_before_third_item_and_next_page(mode, error):
     module, calls, closed, sleeps = fixture(mode)
-    repair_detail_control_flow(module)
+    reports = []
+    repair_detail_control_flow(module, on_control_failure=lambda code, **fields: reports.append((code, fields)))
     with pytest.raises(error):
         asyncio.run(module.scrape_xianyu({}))
     assert calls == closed == [0, 1]
     assert module.saved == [0] and module.pages == [0]
     assert not any(len(s) == 1 for s in sleeps)  # No delayed "exit" sleep.
+    if mode in {"dialog", "dialog_timeout", "middleware"}:
+        code, fields = reports[0]
+        assert code == "verification_required"
+        assert fields["widget"]["widget_selector"] == (
+            "div.J_MIDDLEWARE_FRAME_WIDGET" if mode == "middleware" else "div.baxia-dialog-mask"
+        )
 
 
 @pytest.mark.parametrize("mode", ["normal", "timeout", "ordinary_error"])

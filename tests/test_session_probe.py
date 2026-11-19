@@ -118,6 +118,51 @@ def test_single_start_persistent_cooldown_and_prior_verification_require_manual_
     asyncio.run(run())
 
 
+@pytest.mark.parametrize('later_result', ['invalid', 'verification_required'])
+def test_recent_manual_verification_is_reused_before_explicit_recheck(tmp_path, later_result):
+    store, source = fixture(tmp_path)
+    store.require_manual(source='monitor_engine')
+    revision = store.manual_guard_revision()
+    job = store.create_login()
+    assert store.claim(job['id'])
+    store.update(job['id'], stage='verifying_login')
+    payload, _, _ = module.read_monitor_login(store.config)
+    store.complete_manual_login(job['id'], snapshot_fingerprint=module.credential_fingerprint(payload),
+                                guard_revision=revision)
+    store.finish(job['id'], 'completed', {'authenticated': True})
+    before = store.status()
+    snapshot = source.read_bytes()
+    calls = []
+
+    async def check(_config, received):
+        calls.append(received)
+        return later_result, 'test_rejection'
+
+    async def run():
+        verifier = module.SavedSessionVerifier(store, check=check)
+        verifier.start(explicit=True)
+        await verifier.task
+        assert calls == []
+        assert store.status() == before
+        assert load_monitor_login(store.config)[0] == payload
+
+        expired = (datetime.now(timezone.utc) - timedelta(seconds=module.COOLDOWN + 1)).isoformat()
+        with store.transaction() as conn:
+            conn.execute('UPDATE browser_session_check SET verified_at=? WHERE id=1', (expired,))
+        verifier.start(explicit=True)
+        await verifier.task
+        assert calls == [payload]
+        status = store.status()
+        assert status['auth_status'] == 'invalid'
+        assert status['session_check']['phase'] == later_result
+        assert status['manual_requirement']['required'] == (later_result == 'verification_required')
+        assert source.read_bytes() == snapshot
+        with pytest.raises(CredentialError):
+            load_monitor_login(store.config)
+
+    asyncio.run(run())
+
+
 def test_late_result_cannot_overwrite_manual_login(tmp_path):
     store, _ = fixture(tmp_path)
     async def check(*args):

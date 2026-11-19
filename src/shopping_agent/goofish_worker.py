@@ -58,12 +58,12 @@ async def collect(root, directory, *, status=None):
     from src import scraper
     outcome = {"error_code": None}
     failure_recorded = False
+    logs = directory / "logs"
 
     def safety_stopped(event):
         outcome["error_code"] = event["error_code"]
         outcome["safety_stop"] = {"round_id": job["round_id"], **event}
         try:
-            logs = directory / "logs"
             logs.mkdir(exist_ok=True)
             with (logs / f"safety-stop-{job['round_id']}-{event['error_code']}.json").open("x", encoding="utf-8") as stream:
                 json.dump(outcome["safety_stop"], stream)
@@ -73,10 +73,11 @@ async def collect(root, directory, *, status=None):
 
     safety = CollectionSafety(on_stop=safety_stopped)
 
-    def control_failure(code, *, business_code=None):
+    def control_failure(code, *, business_code=None, widget=None, widget_page=None):
         # Latch before finally/dispatcher cleanup, so cleanup errors cannot
         # turn a detected login/verification failure into an apparent success.
-        safety.latch(code, safety.latest("detail"), business_code)
+        safety.latch(code, widget if widget is not None else safety.latest("detail"), business_code,
+                     widget_page=widget_page)
 
     repair_detail_control_flow(scraper, on_control_failure=control_failure)
     # Own the approved context baseline in SecondPick; leave upstream's
@@ -184,6 +185,16 @@ async def collect(root, directory, *, status=None):
         await safety.close()
     if safety.error_code:
         outcome["error_code"] = safety.error_code
+        if stop_event := outcome.get("safety_stop"):
+            stop_event.update(safety.event)
+            stop_event["requests_denied_after_latch"] = safety.requests_denied_after_latch
+            event_path = logs / f"safety-stop-{job['round_id']}-{safety.error_code}.json"
+            pending = event_path.with_suffix(".tmp")
+            try:
+                pending.write_text(json.dumps(stop_event), encoding="utf-8")
+                pending.replace(event_path)
+            except OSError:
+                pass  # The initial event and the primary outcome remain valid.
     state = {}
     try:
         if outcome["error_code"] in CONTROL_ERRORS and not failure_recorded:

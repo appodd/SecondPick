@@ -8,9 +8,9 @@ import inspect
 import textwrap
 
 if __package__:
-    from .goofish_safety import is_verification_response
+    from .goofish_safety import is_verification_response, visible_verification_widget
 else:
-    from goofish_safety import is_verification_response
+    from goofish_safety import is_verification_response, visible_verification_widget
 
 
 class CompatibilityError(RuntimeError):
@@ -63,8 +63,8 @@ def repair_detail_control_flow(scraper, *, on_control_failure=None):
 if _is_login_url(detail_page.url):
     _shopping_monitor_control_failure("login_required")
     raise LoginRequiredError("monitor_login_required")
-if await detail_page.locator("div.baxia-dialog-mask").is_visible() or await detail_page.locator("div.J_MIDDLEWARE_FRAME_WIDGET").is_visible():
-    _shopping_monitor_control_failure("verification_required")
+if (_shopping_monitor_widget := await _shopping_monitor_visible_widget(detail_page, "detail")):
+    _shopping_monitor_control_failure("verification_required", widget=_shopping_monitor_widget, widget_page=detail_page)
     raise RiskControlError("monitor_verification_required")
 ''').body
         navigation = navigations[0]
@@ -93,4 +93,5 @@ if await detail_page.locator("div.baxia-dialog-mask").is_visible() or await deta
             pass  # Reporting cannot swallow the control exception that follows.
     scraper._shopping_monitor_control_failure = publish
     scraper._shopping_monitor_is_verification = is_verification_response
+    scraper._shopping_monitor_visible_widget = visible_verification_widget
     exec(code, scraper.__dict__)

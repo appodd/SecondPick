@@ -314,6 +314,7 @@ def async_playwright(): return Manager()
     event = json.loads(next((directory / "logs").glob("safety-stop-*.json")).read_text())
     assert event["business_code"] == "FAIL_SYS_USER_VALIDATE" and event["http_status"] == 200
     assert event["request_sequence"] == 1 and event["request_kind"].startswith("seller_")
+    assert event["request_admissions_at_latch"] == 1 and event["requests_denied_after_latch"] == 1
     assert "private text" not in json.dumps(event)
 
 

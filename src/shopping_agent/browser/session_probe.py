@@ -1,7 +1,7 @@
 """Single-account, deny-by-default saved-session check. Never a collector."""
 import asyncio
 from contextlib import suppress
-from datetime import datetime, timezone
+from datetime import datetime, timedelta
 import json
 import re
 from urllib.parse import urlsplit
@@ -333,12 +333,19 @@ class SavedSessionVerifier:
                 return
             if conn.execute("SELECT 1 FROM monitors WHERE state='running'").fetchone():
                 return
+            auth = conn.execute('SELECT state FROM browser_auth WHERE id=1').fetchone()['state']
+            verified = auth == 'verified' and previous['phase'] in {'verified', 'manual'}
+            cutoff = datetime.fromisoformat(now) - timedelta(seconds=COOLDOWN)
+            verified_at = previous['verified_at']
+            # A recent successful manual login already checked the saved session.
+            # Keep its authorization when an explicit check follows immediately.
+            if verified and verified_at and datetime.fromisoformat(verified_at) > cutoff:
+                return
             # Persistent timestamp prevents restart loops from repeatedly making
             # platform requests. GET status and browser refresh never start checks.
             attempted = previous['attempted_at']
-            if attempted and (datetime.now(timezone.utc) - datetime.fromisoformat(attempted)).total_seconds() < COOLDOWN:
-                auth = conn.execute('SELECT state FROM browser_auth WHERE id=1').fetchone()['state']
-                if auth == 'verified' and previous['phase'] in {'verified', 'manual'}:
+            if attempted and datetime.fromisoformat(attempted) > cutoff:
+                if verified:
                     return
                 conn.execute("UPDATE browser_session_check SET phase='unknown',reason='rate_limited' WHERE id=1")
                 conn.execute("UPDATE browser_auth SET state='unknown' WHERE id=1")

@@ -48,6 +48,7 @@ def test_all_platform_api_verification_signals_latch_with_safe_diagnostics(api, 
         event = events[0]
         assert event["request_kind"] == kind and event["request_sequence"] == 1
         assert event["http_status"] == 200 and event["business_code"] == "FAIL_SYS_USER_VALIDATE"
+        assert "verification_control_visible" not in event and "verification_prompt_visible" not in event
         assert event["request_started_at"] <= event["latched_at"]
         assert len(event["subject_hash"]) == 20
         for secret in ("private-item", "private-seller", "never-log-this", "secret response", "https://"):
@@ -58,6 +59,8 @@ def test_all_platform_api_verification_signals_latch_with_safe_diagnostics(api, 
             assert blocked.aborted and not blocked.admitted
         await safety.inspect_response(Response(route.request, {"ret": "FAIL_SYS_USER_VALIDATE"}))
         assert len(events) == 1 and safety.sequence == 1
+        assert event["request_admissions_at_latch"] == 1
+        assert safety.requests_denied_after_latch == 3
     asyncio.run(run())
 
 
@@ -143,7 +146,70 @@ def test_login_and_verification_widgets_are_distinct_and_seller_is_identifiable(
             is_closed=lambda: False, locator=lambda _: SimpleNamespace(is_visible=visible))
         other = CollectionSafety()
         await other.watch_page(page)
+        await other.close()
         assert other.event["request_kind"] == "seller_home"
         assert other.event["signal"] == "verification_widget" and other.event["subject_hash"]
         assert "private-seller" not in json.dumps(other.event)
+        assert "verification_control_visible" not in other.event
+        assert "verification_prompt_visible" not in other.event
+    asyncio.run(run())
+
+
+def test_widget_diagnostics_distinguish_overlay_and_frame_evidence_in_local_browser():
+    from playwright.async_api import async_playwright
+    from shopping_agent.goofish_safety import visible_verification_widget
+
+    async def run():
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch(proxy={"server": "http://127.0.0.1:9"})
+            page = await browser.new_page()
+            await page.route("https://www.goofish.com/item?*", lambda route: route.fulfill(
+                content_type="text/html", body="<main>Local fixture</main>"))
+            await page.goto("https://www.goofish.com/item?id=private-item")
+            await page.set_content('''
+                <div class="loading-overlay">Loading</div>
+                <div class="baxia-dialog-mask" hidden>Hidden template</div>
+                <iframe name="ordinary-frame-private" srcdoc="ordinary fixture"></iframe>
+            ''')
+            assert await visible_verification_widget(page, "detail") is None
+
+            await page.set_content('''
+                <p>Please verify you are human</p>
+                <div class="J_MIDDLEWARE_FRAME_WIDGET">Container fixture
+                    <span hidden>请完成安全验证</span>
+                    <input autocomplete="one-time-code" hidden>
+                </div>
+            ''')
+            mask = CollectionSafety()
+            await mask.watch_page(page)
+            assert mask.error_code == "verification_required"
+            blocked = Route(Request(next(iter(API_KINDS))))
+            await mask.route(blocked)
+            assert blocked.aborted and not blocked.admitted
+            await mask.close()
+            assert mask.event["widget_selector"] == "div.J_MIDDLEWARE_FRAME_WIDGET"
+            assert mask.event["verification_frame_marker"] is False
+            assert mask.event["verification_control_visible"] is False
+            assert mask.event["verification_prompt_visible"] is False
+
+            await page.set_content('''
+                <div class="J_MIDDLEWARE_FRAME_WIDGET">
+                    <p>请完成安全验证</p>
+                    <input autocomplete="one-time-code" value="private-code">
+                </div>
+                <iframe name="captcha-private-frame" srcdoc="private fixture"></iframe>
+            ''')
+            widget = CollectionSafety()
+            await widget.watch_page(page)
+            await widget.close()
+            event = widget.event
+            assert event["widget_selector"] == "div.J_MIDDLEWARE_FRAME_WIDGET"
+            assert event["verification_frame_marker"] is True
+            assert event["verification_control_visible"] is True
+            assert event["verification_prompt_visible"] is True
+            assert "http_status" not in event and "request_sequence" not in event
+            assert "private" not in json.dumps(event)
+            assert "请完成安全验证" not in json.dumps(event, ensure_ascii=False)
+            await browser.close()
+
     asyncio.run(run())
