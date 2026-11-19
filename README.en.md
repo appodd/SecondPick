@@ -192,19 +192,25 @@ Projects support **versioned goals**: describe a change, review an AI draft or e
 
 ## Screenshots
 
-> These show the actual frontend using entirely synthetic projects, listings, sellers, prices, and findings—not real purchase recommendations. A fresh installation contains no preloaded data. Screenshots show the Chinese interface; this English README does not imply an English UI is available.
-
-### All Listings: records and judgments in one view
-
-Asking prices, requirement matching, research status, and save controls are shown together. Collection-only users can browse and filter their records here too.
-
-![Four synthetic listings with asking prices, requirement matching, and research status](docs/images/readme-products.png)
+> The screenshots show the actual frontend populated with synthetic projects, listings, cover illustrations, and research findings. The workbench supports both Simplified Chinese and English. A fresh installation starts without demo data.
 
 ### Research Overview: the goal, findings, and next step
 
-See the current shopping goal and saved findings, then return to the report and listing evidence to check their sample and scope.
+Start with the current buying recommendation, the listings worth checking first, and the questions to resolve before buying. Recent shortlist changes and a next step appear alongside the recommendation.
 
-![Research Overview with a synthetic shopping goal and a limited-sample report; the interface is in Chinese](docs/images/readme-overview.png)
+![Research Overview with two illustrated listings, asking prices, verification questions, and recent changes](docs/images/readme-overview.png)
+
+### All Listings: images, prices, and judgments
+
+Browse listing covers, compare asking prices, and review requirement matches and research status. Search, filters, saved listings, and image browsing are available in Basic Mode.
+
+![Four synthetic listings with cover illustrations, asking prices, requirement matches, and research status](docs/images/readme-products.png)
+
+### Shortlist: compare items and verify the details
+
+Compare report candidates with your saved listings. Review the evidence and the questions that still need answers.
+
+![Shortlist with synthetic listing covers, candidate judgments, and questions to verify](docs/images/readme-shortlist.png)
 
 ### Goal editing: change request → draft → review the differences
 

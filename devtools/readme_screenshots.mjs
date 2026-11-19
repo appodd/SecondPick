@@ -13,7 +13,33 @@ const output = path.join(root, 'docs/images');
 fs.mkdirSync(output, { recursive: true });
 const now = '2026-11-01T08:30:00Z';
 const goal = '想找一台二手 MacBook Pro，M2 或更新芯片，内存至少 16GB，预算 7000 元以内。希望成色好一些，上海自提优先。';
-const content = '## 综合结论\n\n优先核对候选 #1：卖家描述的 M2 Pro、16GB 内存与 ¥6,800 挂牌价初步符合目标。购买前仍需确认维修记录、电池健康与实物状态。\n\n## 需要继续核实\n\n- 卖家描述尚未独立核验。\n- 请核对屏幕、维修记录和电池循环次数。\n- 本次仅比较 4 件模拟商品，不代表整个市场。';
+const content = '## 综合结论\n\n优先核对 #1 和 #2，确认电池、维修记录与实物状态后再决定是否购买。\n\n## 需要继续核实\n\n- 卖家描述尚未独立核验。\n- 请核对屏幕、维修记录和电池循环次数。\n- 本次仅比较 4 件模拟商品，不代表整个市场。';
+const coverColors = [
+  ['#b8c8de', '#60778e', '#21466b', '#59c9e9'],
+  ['#ead5bb', '#b79272', '#692b51', '#f3946b'],
+  ['#d2cec8', '#a59e96', '#282925', '#83ac80'],
+  ['#c9c3dc', '#847aa4', '#382867', '#b882f1'],
+];
+
+function demoCover(index) {
+  const [light, dark, screen, accent] = coverColors[index];
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 260">
+    <defs>
+      <linearGradient id="desk" x2="1" y2="1"><stop stop-color="${light}"/><stop offset="1" stop-color="${dark}"/></linearGradient>
+      <linearGradient id="screen" x2="1" y2="1"><stop stop-color="${screen}"/><stop offset="1" stop-color="${accent}"/></linearGradient>
+    </defs>
+    <path fill="url(#desk)" d="M0 0h360v260H0z"/>
+    <ellipse cx="180" cy="205" rx="126" ry="19" fill="#172033" opacity=".2"/>
+    <g transform="rotate(${[-8, 6, 0, -4][index]} 180 136)">
+      <rect x="70" y="54" width="220" height="139" rx="11" fill="#202836"/>
+      <rect x="77" y="62" width="206" height="123" rx="5" fill="url(#screen)"/>
+      <path d="M77 159q85 24 119-38t87-22v86H77z" fill="${screen}" opacity=".5"/>
+      <path d="M72 191h216l31 12v5H41v-5z" fill="#ced4db"/>
+      <path d="M41 208h278l-9 5H50z" fill="#737f8d"/>
+      <path d="M157 192h46l-5 5h-36z" fill="#a0aab6"/>
+    </g>
+  </svg>`;
+}
 const cards = [
   ['MacBook Pro 14 · M2 Pro · 16GB / 512GB', 6800, '上海', '卖家描述成色较好'],
   ['MacBook Pro 13 · M2 · 16GB / 512GB', 5600, '杭州', '卖家描述轻微使用痕迹'],
@@ -23,12 +49,12 @@ const cards = [
   listing_id: index + 1, title, url: `https://example.invalid/demo/${index + 1}`,
   price_value: price, price_text: String(price), location: city, seller_name: `模拟卖家 ${index + 1}`,
   search_condition: condition, detail_status: 'captured', research_state: index < 2 ? 'evaluated' : 'waiting',
-  source_run_ids: [1], product_images: { state: 'source_missing', source_count: 0, local_count: 0, cover_url: null, cover_media_id: null },
+  source_run_ids: [1], product_images: { state: 'cached', source_count: 1, local_count: 1, cover_url: `/demo-covers/${index}.svg`, cover_media_id: index + 1 },
 }));
 const research = {criteria: [
   {criterion_id: 'model', description: 'M2 或更新芯片', priority: 'hard', source_message_ids: []},
   {criterion_id: 'repair', description: '维修与电池状态', priority: 'soft', source_message_ids: []},
-], assessments: [1, 2].map(id => ({listing_id: id, summary: id === 1 ? '配置和报价值得继续核对；维修、电池状态仍需确认。' : '配置描述初步符合；需确认异地交易与实物状态。', conclusion: 'conditional', judgments: [
+], assessments: [1, 2].map(id => ({listing_id: id, summary: id === 1 ? '配置和挂牌价值得优先核对，卖家称支持上海自提。' : '价格较低，值得优先核对，但需要确认异地交易和实物状态。', conclusion: 'conditional', judgments: [
   {criterion_id: 'model', status: 'MET', reason: '模拟卖家文字描述，尚未独立核验。', source_type: 'seller_claim', evidence_refs: [`claim:${id}`]},
   {criterion_id: 'repair', status: 'UNKNOWN', reason: '缺少维修记录与电池截图。', source_type: 'missing', evidence_refs: []},
 ]}))};
@@ -40,7 +66,11 @@ const project = {
   goal_context: {current_revision: 1, original_goal: goal, report_current: true, calibration: 'current', legacy_unmerged: false, updated_at: now, automatic_calibration_supported: true},
   report: {id: 1, study_id: 1, goal_revision: 1, evidence_current: true, is_current_goal: true, content, candidate_ids_json: '[1,2]', created_at: now, snapshot_at: now, limited: 1},
   studies: [{id: 1, origin:'automatic_initial', instruction:'按当前目标比较模拟商品的配置、挂牌价和待核实信息。',goal_revision: 1, goal_text: goal, kind: 'initial', state: 'completed', listing_ids: [1,2,3,4], current_listing_ids: [1,2,3,4], created_at: now, snapshot_at: now, finished_at: now, error: null, result: {content:content.replace(/^## 综合结论\n\n/,''), candidate_ids: [1,2], research,check_suggestions:[{listing_id:1,question:'能否提供电池健康、循环次数和维修记录？',reason:'模拟数据中尚缺少相关证据。'}]}}],
-  changes: [{id: 1, content: '首份有限样本研究报告已生成，2 件候选值得进一步核对。', created_at: now}],
+  changes: [
+    {id: 3, kind: 'candidate_entered', report_id: 1, listing_ids_json: '[1,2]', content: '', created_at: now},
+    {id: 2, kind: 'candidate_risk_changed', report_id: 1, listing_ids_json: '[2]', content: '', created_at: now},
+    {id: 1, kind: 'initial_report', report_id: 1, listing_ids_json: '[]', content: '', created_at: now},
+  ],
 };
 const task = {id: 3, title: project.project.title, goal, status: 'active', created_at: now, updated_at: now, listing_count: 4, run_count: 1};
 const tasks = {items: [task], total: 1, truncated: false, page: {has_more: false}};
@@ -72,6 +102,8 @@ try {
   await context.route('**/*', async route => {
     const request = route.request(), url = new URL(request.url());
     if (url.origin !== base) {blocked.push(url.origin); return route.abort();}
+    const cover = /^\/demo-covers\/([0-3])\.svg$/.exec(url.pathname);
+    if (cover) return route.fulfill({contentType: 'image/svg+xml', body: demoCover(Number(cover[1]))});
     if (!url.pathname.startsWith('/api/')) return route.continue();
     const p = url.pathname;
     let value;
@@ -100,14 +132,19 @@ try {
       document.querySelector('#readme-demo-label')?.remove();
       const tag = document.createElement('div'); tag.id = 'readme-demo-label';
       tag.textContent = '界面演示 · 全部数据为模拟';
-      tag.style.cssText = 'position:fixed;z-index:9999;top:13px;right:22px;padding:7px 12px;border-radius:7px;background:#eef2ff;color:#4354a3;font:12px system-ui;pointer-events:none';
+      tag.style.cssText = 'position:fixed;z-index:9999;bottom:14px;right:22px;padding:7px 12px;border-radius:7px;background:#eef2ff;color:#4354a3;font:12px system-ui;pointer-events:none';
       document.body.append(tag);
     });
     await page.evaluate(() => document.fonts.ready);
   };
   await page.setViewportSize({width:1440,height:940});
   await page.goto(`${base}/projects/3?view=overview`);
-  await page.locator('.sp-overview').waitFor(); await stamp();
+  await page.locator('.sp-overview').waitFor();
+  await page.waitForFunction(() => {
+    const covers = Array.from(document.querySelectorAll('.sp-overview-picks img'));
+    return covers.length === 2 && covers.every(image => image.complete && image.naturalWidth > 0);
+  });
+  await stamp();
   const logo = await page.locator('.sp-brand > span svg').first().evaluate(node => {
     const clone=node.cloneNode(true);clone.setAttribute('x','16');clone.setAttribute('y','16');clone.setAttribute('width','40');clone.setAttribute('height','40');clone.setAttribute('stroke','white');
     return `<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72" viewBox="0 0 72 72"><rect width="72" height="72" rx="17" fill="#3b55ff"/>${clone.outerHTML}</svg>`;
@@ -117,6 +154,10 @@ try {
   await page.setViewportSize({width:1440,height:1020});
   await page.goto(`${base}/projects/3?view=products`);
   await page.getByRole('heading', {name:'全部商品', exact:true}).waitFor(); await stamp();
+  await page.waitForFunction(() => {
+    const covers = Array.from(document.images).filter(image => new URL(image.src).pathname.startsWith('/demo-covers/'));
+    return covers.length === 4 && covers.every(image => image.complete && image.naturalWidth > 0);
+  });
   await page.screenshot({path:path.join(output, 'readme-products.png'), animations:'disabled'});
   for(const [view,name,height] of [['shortlist','shortlist',1120],['monitors','monitors',1250],['research','research',1080]]){
     await page.setViewportSize({width:1440,height});
