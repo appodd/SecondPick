@@ -91,14 +91,19 @@ export function ProjectWorkspace() {
   const [listing, setListing] = useState<number>();
   const listingBody = useRef<HTMLDivElement>(null);
   const [listingSequence, setListingSequence] = useState<number[]>([]);
+  const [listingSection, setListingSection] = useState<"images">();
   const listingIndex = listing === undefined ? -1 : listingSequence.indexOf(listing);
-  const productDrawer = view === "products";
+  const productDrawer = view === "products" || view === "shortlist" || view === "overview";
   useLayoutEffect(() => {
     if (listingBody.current?.parentElement) listingBody.current.parentElement.scrollTop = 0;
   }, [listing]);
-  function openListing(listingId: number, sequence: number[] = []) {
+  function openListing(listingId: number, sequence: number[] = [], section?: "images") {
     setListingSequence(sequence);
+    setListingSection(section);
     setListing(listingId);
+  }
+  function openListingImages(listingId: number) {
+    openListing(listingId, [], "images");
   }
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -250,7 +255,7 @@ export function ProjectWorkspace() {
         {createdProject && !(monitorProject && (monitorDraft || params.get("setup") === "1")) ? (
           <Panel className="sp-notice"><p role="status">{t("选购项目已创建：")}{createdProject.title}</p></Panel>
         ) : null}
-        {isSettings ? <Outlet /> : null}
+        {isSettings ? <Outlet context={data?.project} /> : null}
         {!projectId && !isSettings ? (
           <>
             <div className="sp-heading">
@@ -342,6 +347,7 @@ export function ProjectWorkspace() {
                 data={data}
                 go={next => navigate(contextHref(id, `/projects/${id}?view=${next}`, `${location.pathname}${location.search || "?view=overview"}`))}
                 select={openListing}
+                openImageEvidence={openListingImages}
                 busy={busy}
                 action={action}
               />
@@ -357,7 +363,7 @@ export function ProjectWorkspace() {
               />
             ) : null}
             {view === "shortlist" ? (
-              <Shortlist data={data} select={openListing} action={action} />
+              <Shortlist data={data} select={openListing} openImageEvidence={openListingImages} action={action} />
             ) : null}
             {view === "monitors" ? (
               <Monitors
@@ -402,6 +408,7 @@ export function ProjectWorkspace() {
                 <button onClick={() => evidence.refetch()}>{t("重试")}</button>
               </p>
             ) : evidence.data && productDrawer ? <ProjectListingDetails evidence={evidence.data} project={data} busy={busy} action={action} error={error}
+              openImageEvidence={listingSection === "images"}
               onQuestion={() => setListing(undefined)}
               onMarket={() => { setListing(undefined); navigate(contextHref(id, marketHref(id, listing), `${location.pathname}${location.search || "?view=overview"}`)); }}
               additional={<><Investigations id={id} listing={listing} /><EvidenceChanges data={data} listing={listing} /></>} /> : evidence.data ?

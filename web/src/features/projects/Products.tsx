@@ -1,11 +1,10 @@
 import { uiText, t, useLocale } from '../../i18n';
-import {AutoCoverCache} from './AutoCoverCache';
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Search, ArrowUpRight, Columns3 } from "lucide-react";
+import { Search, ArrowUpRight, Columns3, SlidersHorizontal, X } from "lucide-react";
 import { projectApi, type ProjectOverview } from "../../api/projectClient";
 import { Panel, label, price, ProductThumbnail } from "./projectUi";
-import { productInsights, matchLabels, aiLabels } from "./productInsights";
+import { productFilters, productInsights, matchFilterLabels, aiLabels, type MatchKind } from "./productInsights";
 import { ConditionCell, ProductOverviewStats, ResearchCell } from "./ProductInsightsView";
 import { useGoalContinuity } from "./GoalContinuity";
 import { MarketAnalysis } from "./MarketAnalysis";
@@ -14,10 +13,11 @@ import { useContextHref } from "./contextNavigation";
 import { useProjectAgent } from "./ProjectAgent";
 
 import { filteredProducts, productAgentScope } from "./agentContext";
-import { EvidenceChanges } from "./EvidenceChanges";
 import { optionalProductColumns, productColumns, type ProductColumn } from "./productColumns";
 import "./shopping-workbench.css";
 import { ListingFavoriteButton } from "./ListingFavoriteButton";
+
+const clearProductFilters = { q: null, state: null, match: null, ai: null, candidate: null, page: "0" };
 
 export function Products({
   data,
@@ -62,26 +62,44 @@ export function Products({
     };
   }, []);
   const goal = useGoalContinuity();
-  const search = params.get("q") ?? "";
+  const { search, state: filter, match, ai, candidateOnly } = productFilters(params);
   const [searchInput, setSearchInput] = useState(search);
   const composing = useRef(false), committedSearch = useRef(search);
   useEffect(() => { if (!composing.current) { setSearchInput(search); committedSearch.current = search; } }, [search]);
   function commitSearch(value: string) { if (committedSearch.current === value) return; committedSearch.current = value; update({ q: value, page: "0" }); }
-  const filter = params.get("state") ?? "all";
   const display = params.get("display") ?? "table";
   const grid = display === "cards";
+  const market = display === "market";
   const contextual = useContextHref(data.project.id);
-  function update(values: Record<string, string>) { const next = new URLSearchParams(params); for (const [key, value] of Object.entries(values)) next.set(key, value); if (next.toString() !== params.toString()) setParams(next, { replace: true }); }
+  function update(values: Record<string, string | null>) {
+    const next = new URLSearchParams(params);
+    if (next.get("ai") === "candidate") {
+      next.delete("ai");
+      next.set("candidate", "1");
+    }
+    for (const [key, value] of Object.entries(values)) {
+      if (value === null) next.delete(key);
+      else next.set(key, value);
+    }
+    if (next.toString() !== params.toString()) setParams(next, { replace: true });
+  }
   function setDisplay(value: string) {
     if (value === display) return;
     if (value === "market" && display !== "market") {
       const target = new URL(contextual(marketHref(data.project.id)), "https://secondpick.local");
-      for (const key of ["q", "state", "sort", "match", "ai"]) if (params.has(key)) target.searchParams.set(key, params.get(key)!);
+      for (const key of ["q", "state", "sort", "match", "ai", "candidate"]) if (params.has(key)) target.searchParams.set(key, params.get(key)!);
       setParams(target.searchParams);
     } else { const next = new URLSearchParams(params); next.set("display", value); for (const key of [...next.keys()]) if (key.startsWith("market") || (key === "returnTo" && display === "market")) next.delete(key); setParams(next); }
   }
   const sort = ["price", "match", "ai"].includes(params.get("sort") ?? "") ? params.get("sort")! : "new";
-  const activeFilterCount=[filter!=='all',!!params.get('match')&&params.get('match')!=='all',!!params.get('ai')&&params.get('ai')!=='all',sort!=='new'].filter(Boolean).length;
+  const activeFilters = [
+    { key: "q", label: search ? t("搜索「{0}」", [search]) : "" },
+    { key: "match", label: match === "all" ? "" : matchFilterLabels[match as keyof typeof matchFilterLabels] ?? match },
+    { key: "ai", label: ai === "all" ? "" : aiLabels[ai as keyof typeof aiLabels] ?? ai },
+    { key: "state", label: filter === "all" ? "" : label(filter) },
+    { key: "candidate", label: candidateOnly ? t("仅看 AI 报告候选") : "" },
+  ].filter(item => item.label);
+  const advancedCount = [filter, ai, match === "not_outside" ? "all" : match].filter(value => value !== "all").length;
   const requestedPage = Number(params.get("page") ?? 0);
   const columns=productColumns(params),fields=columns.includes('match');
   const show=(column:ProductColumn)=>columns.includes(column);
@@ -89,7 +107,7 @@ export function Products({
   const insights = useMemo(() => productInsights(data, goal.state === "unversioned"), [data, goal.state]);
   const rows = useMemo(() => filteredProducts(data, params, insights), [data, params, insights]);
   const pageCount = Math.ceil(rows.length / 40);
-  const page = Math.min(Number.isSafeInteger(requestedPage) && requestedPage >= 0 ? requestedPage : 0, Math.max(0, Math.ceil(rows.length / 40) - 1));
+  const page = Math.min(Number.isSafeInteger(requestedPage) && requestedPage >= 0 ? requestedPage : 0, Math.max(0, pageCount - 1));
   const visible = rows.slice(page * 40, page * 40 + 40);
   const openListing = (id: number) => select(id, rows.map(card => card.listing_id));
   const selected = selection.filter(id => rows.some(card => card.listing_id === id));
@@ -104,9 +122,11 @@ export function Products({
     );
   }
   return (
-    <div className={`ux2-products${filtersOpen?' is-filter-open':''}`}>
+    <div className={`ux2-products${market ? " is-market-view" : ""}${filtersOpen ? " is-filter-open" : ""}`}>
 
-      {display !== "market" ? <ProductOverviewStats data={data} insights={insights} results={rows.length} params={params} update={update} /> : null}
+      {!market && <ProductOverviewStats insights={insights} hasReport={!!data.report} hideOutside={match === "not_outside"} candidateOnly={candidateOnly}
+        toggleOutside={() => update({ match: match === "not_outside" ? null : "not_outside", page: "0" })}
+        toggleCandidate={() => update({ candidate: candidateOnly ? null : "1", page: "0" })} />}
       <div className="sp-toolbar ux-polish-toolbar" aria-label={t("商品浏览工具")}>
         <label className="sp-search">
           <Search size={16} />
@@ -119,13 +139,15 @@ export function Products({
             onChange={event => { setSearchInput(event.target.value); if (!composing.current && !(event.nativeEvent as InputEvent).isComposing) commitSearch(event.target.value); }}
           />
         </label>
-        <button className="ux2-filter-toggle" aria-expanded={filtersOpen} aria-controls="ux2-product-filters" onClick={()=>setFiltersOpen(value=>!value)}>{t("筛选与排序")}{activeFilterCount?` · ${activeFilterCount}`:''}</button>
-        <div id="ux2-product-filters" className="ux2-filter-controls"><select
+        <button type="button" className="ux2-filter-toggle" aria-expanded={filtersOpen} aria-controls="ux2-product-filters" onClick={() => setFiltersOpen(value => !value)}>
+          <SlidersHorizontal size={15} aria-hidden="true" />{t("更多筛选")}{advancedCount ? ` · ${advancedCount}` : ""}
+        </button>
+        <div id="ux2-product-filters" className="ux2-filter-controls" hidden={!market && !filtersOpen}><select
           aria-label={t("研究状态筛选")}
           value={filter}
           onChange={(event) => update({ state: event.target.value, page: "0" })}
         >
-          <option value="all">{t("全部状态")}</option>
+          <option value="all">{t("全部研究状态")}</option>
           {[
             "waiting",
             "evaluated",
@@ -140,12 +162,16 @@ export function Products({
             </option>
           ))}
         </select>
-        <select aria-label={t("条件匹配筛选")} value={params.get("match") ?? "all"} onChange={event => update({ match: event.target.value, page: "0" })}>
-          <option value="all">{t("全部条件匹配")}</option>{Object.entries(matchLabels).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
+        <select aria-label={t("条件匹配筛选")} title={t("数量按全项目和当前选购目标统计")} value={match} onChange={event => update({ match: event.target.value, page: "0" })}>
+          <option value="all">{t("全部条件匹配")}</option>
+          {Object.entries(matchFilterLabels).map(([key, value]) => <option key={key} value={key}>
+            {key === "not_outside" ? value : t("{0}（{1} 件）", [value, insights.counts[key as MatchKind]])}
+          </option>)}
         </select>
-        <select aria-label={t("AI 判断筛选")} value={params.get("ai") ?? "all"} onChange={event => update({ ai: event.target.value, page: "0" })}>
-          <option value="all">{t("全部 AI 判断")}</option>{Object.entries(aiLabels).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
+        <select aria-label={t("AI 判断筛选")} value={ai} onChange={event => update({ ai: event.target.value, page: "0" })}>
+          <option value="all">{t("全部 AI 判断")}</option>{Object.entries(aiLabels).filter(([key]) => key !== "candidate").map(([key, value]) => <option key={key} value={key}>{value}</option>)}
         </select>
+        </div>
         <select
           aria-label={t("商品排序")}
           value={sort}
@@ -155,7 +181,7 @@ export function Products({
           <option value="price">{t("价格从低到高")}</option>
           <option value="match">{t("条件匹配优先")}</option>
           <option value="ai">{t("报告候选优先")}</option>
-        </select></div>
+        </select>
         <div className="sp-view-switch" role="group" aria-label={t("商品视图")}><button aria-pressed={display === "table"} onClick={() => setDisplay("table")}>
           {t("表格")}</button>
         <button aria-pressed={grid} onClick={() => setDisplay("cards")}>
@@ -164,7 +190,17 @@ export function Products({
         {display !== "market" ? <details ref={fieldPicker} className="ux2-field-picker"><summary>{t("字段显隐")}</summary><fieldset aria-label={t("显示字段")}>{optionalProductColumns.map(([key,name])=><label key={key}><input type="checkbox" checked={show(key)} onChange={()=>toggleColumn(key)}/>{uiText(name)}</label>)}<div><button onClick={()=>update({columns:optionalProductColumns.map(c=>c[0]).join(',')})}>{t("显示全部")}</button><button onClick={()=>update({columns:'match'})}>{t("恢复默认")}</button></div></fieldset></details> : null}
 
       </div>
-      {display!=='market'?<div className="ux2-browser-meta"><span>{rows.length} {" "}{t("件匹配")}{visible.length?t(" · 本页 {0}–{1}", [page*40+1, page*40+visible.length]):''}{sort!=='new'?t(" · {0}", [{price:'价格从低到高',match:'条件匹配优先',ai:'报告候选优先'}[sort]]):''}</span><div><button disabled={!visible.length} onClick={()=>setSelected([...new Set([...selected,...visible.map(c=>c.listing_id)])])}>{t("选择当前页")}</button>{search||filter!=='all'||params.get('match')&&params.get('match')!=='all'||params.get('ai')&&params.get('ai')!=='all'?<button onClick={()=>update({q:'',state:'all',match:'all',ai:'all',page:'0'})}>{t("清除筛选")}</button>:null}</div></div>:null}
+      {!market && <div className="ux2-browser-meta">
+        <div className="ux2-product-scope">
+          <span role="status"><strong>{t("当前显示 {0} 件", [rows.length])}</strong>{visible.length > 0 && t(" · 本页 {0}–{1}", [page * 40 + 1, page * 40 + visible.length])}</span>
+          {activeFilters.length > 0 && <div className="ux2-active-filters" role="group" aria-label={t("已选筛选条件")}>
+            {activeFilters.map(({ key, label }) => <button type="button" key={key} aria-label={t("移除筛选：{0}", [label])}
+              onClick={() => update({ [key]: null, page: "0" })}><span>{label}</span><X size={12} aria-hidden="true" /></button>)}
+            <button type="button" className="ux2-clear-filters" onClick={() => update(clearProductFilters)}>{t("清除筛选")}</button>
+          </div>}
+        </div>
+        <button disabled={!visible.length} onClick={() => setSelected([...new Set([...selected, ...visible.map(card => card.listing_id)])])}>{t("选择当前页")}</button>
+      </div>}
       {display==='table'&&rows.length?<p className="ux2-table-hint">{t("左右滑动表格，查看价格、研究状态与操作。")}</p>:null}
       {selected.length && display !== "market" ? (
         <div className="sp-bulk">
@@ -180,7 +216,7 @@ export function Products({
         <Panel>
           <h2>{data.total?t("没有匹配的商品"):t("还没有收录商品")}</h2>
           <p>{data.total?t("试试调整筛选条件，已有商品仍然保留。"):t("设置监控计划后，收集到的商品会出现在这里。")}</p>
-          {data.total?<button onClick={()=>update({q:'',state:'all',match:'all',ai:'all',page:'0'})}>{t("清除筛选")}</button>:<button onClick={()=>navigate(contextual(`/projects/${data.project.id}?view=monitors`))}>{t("查看监控计划")}</button>}
+          {!data.total && <button onClick={() => navigate(contextual(`/projects/${data.project.id}?view=monitors`))}>{t("查看监控计划")}</button>}
         </Panel>
       ) : grid ? (
         <div className="sp-products-grid">
@@ -305,18 +341,30 @@ export function Products({
           </table>
         </div>
       )}
-      {display !== "market" ? <div className="sp-pagination" role="navigation" aria-label={t("商品分页")}>
-        <span aria-live="polite">{t("共")}{" "}{rows.length} {" "}{t("件 · 每页 40 件 · 第")}{" "}{pageCount ? page + 1 : 0} / {pageCount} {" "}{t("页")}</span>
-        <button disabled={page === 0} onClick={() => update({ page: String(page - 1) })}>
-          {t("上一页")}</button>
-        <button
-          disabled={(page + 1) * 40 >= rows.length}
-          onClick={() => update({ page: String(page + 1) })}
-        >
-          {t("下一页")}</button>
-      </div> : null}
-      <details className="sp-secondary-details sp-disclosure"><summary>{t("证据变化与待复评")}</summary><EvidenceChanges data={data} compact /></details>
-      <AutoCoverCache taskId={data.project.id}/>
+      {!market && <ProductPagination rows={rows.length} page={page + 1} pageCount={pageCount}
+        goToPage={number => update({ page: String(number - 1) })} />}
     </div>
   );
+}
+
+function ProductPagination({ rows, page, pageCount, goToPage }: {
+  rows: number; page: number; pageCount: number; goToPage: (page: number) => void;
+}) {
+  const firstMiddle = Math.max(2, Math.min(page - 1, pageCount - 3));
+  const numbers = pageCount <= 6 ? Array.from({ length: pageCount }, (_, index) => index + 1)
+    : [1, firstMiddle, firstMiddle + 1, firstMiddle + 2, pageCount];
+  return <nav className="sp-pagination" aria-label={t("商品分页")}>
+    <span aria-live="polite">{t("共")}{" "}{rows} {" "}{t("件 · 每页 40 件 · 第")}{" "}{pageCount ? page : 0} / {pageCount} {" "}{t("页")}</span>
+    <div className="sp-pagination-controls">
+      <button type="button" disabled={page <= 1} onClick={() => goToPage(page - 1)}>{t("上一页")}</button>
+      {pageCount > 1 && <ul className="sp-page-numbers">
+        {numbers.map((number, index) => <li key={number}>
+          {index > 0 && numbers[index - 1] + 1 < number && <span aria-hidden="true">…</span>}
+          <button type="button" aria-label={t("第 {0} 页", [number])} aria-current={number === page ? "page" : undefined}
+            onClick={() => goToPage(number)}>{number}</button>
+        </li>)}
+      </ul>}
+      <button type="button" disabled={page >= pageCount} onClick={() => goToPage(page + 1)}>{t("下一页")}</button>
+    </div>
+  </nav>;
 }

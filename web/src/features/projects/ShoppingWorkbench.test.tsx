@@ -11,14 +11,13 @@ import {Shortlist} from './Shortlist';
 import {Products} from './Products';
 const open=vi.hoisted(()=>vi.fn());
 vi.mock('./ProjectAgent',()=>({useProjectAgent:()=>({open})}));
-vi.mock('./AutoCoverCache',()=>({AutoCoverCache:()=>null}));
 vi.mock('../inspector/VisualSummary',()=>({VisualSummary:()=> <span>暂无有效图片观察</span>}));
 afterEach(()=>{cleanup();vi.restoreAllMocks();open.mockClear()});
 function setup(kind:'products'|'shortlist',d=shoppingFixture(),query=''){
- const select=vi.fn(),action=vi.fn(async(fn:()=>Promise<unknown>)=>{await fn()});
- function Page(){const [selected,setSelected]=useState<number[]>([]),location=useLocation();return <><output data-testid="location">{location.search}</output>{kind==='products'?<Products data={d} selected={selected} setSelected={setSelected} select={select} action={action} busy={false}/>:<Shortlist data={d} select={select} action={action}/>}</>}
+ const select=vi.fn(),openImageEvidence=vi.fn(),action=vi.fn(async(fn:()=>Promise<unknown>)=>{await fn()});
+ function Page(){const [selected,setSelected]=useState<number[]>([]),location=useLocation();return <><output data-testid="location">{location.search}</output>{kind==='products'?<Products data={d} selected={selected} setSelected={setSelected} select={select} action={action} busy={false}/>:<Shortlist data={d} select={select} openImageEvidence={openImageEvidence} action={action}/>}</>}
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><MemoryRouter initialEntries={['/projects/3?view='+kind+query]}><GoalContinuityProvider data={d}><Page/></GoalContinuityProvider></MemoryRouter></QueryClientProvider>);
- return {select,action};
+ return {select,openImageEvidence,action};
 }
 describe('candidate decision workbench',()=>{
  it('keeps saving and report provenance visible, without duplicate goods',()=>{setup('shortlist');expect(screen.getAllByRole('article')).toHaveLength(3);expect(within(screen.getAllByRole('article')[1]).getByText(/我的收藏/)).toBeVisible();expect(screen.getByLabelText('候选来源与新鲜度')).toHaveTextContent('不是全库最新排名');expect(screen.getByLabelText('候选来源与新鲜度')).toHaveTextContent('另有 3 件');});
@@ -28,6 +27,15 @@ describe('candidate decision workbench',()=>{
  it('does not permit more than four selections or truncate an oversized URL into an AI call',()=>{const d=shoppingFixture();d.favorites=[2,3,4,5];setup('shortlist',d,'&compare=1,2,3,4,5');expect(screen.getByRole('alert')).toHaveTextContent('最多并排比较 4 件');expect(screen.getByRole('button',{name:'向 Agent 提问'})).toBeDisabled();expect(screen.queryByRole('table')).toBeNull();expect(open).not.toHaveBeenCalled()});
  it('labels old nominations and does not label old criteria current',()=>{const d=shoppingFixture();d.goal_context!.current_revision=2;d.goal_context!.report_current=false;setup('shortlist',d);expect(within(screen.getByLabelText('候选来源与新鲜度')).getByRole('status')).toHaveTextContent('推荐来自历史报告');expect(screen.queryByText('当前目标下的逐项判断')).toBeNull();expect(screen.getAllByText('报告当时的判断 · 适用性需核对')).toHaveLength(2)});
  it('opens the same correct detail and a scoped question draft',()=>{const {select,action}=setup('shortlist');const card=screen.getAllByRole('article')[0];fireEvent.click(within(card).getByRole('button',{name:/查看商品与证据/}));expect(select).toHaveBeenCalledWith(1);fireEvent.click(within(card).getByRole('button',{name:'准备追问'}));expect(open).toHaveBeenCalledWith(expect.objectContaining({ids:[1],role:'products'}));expect(action).not.toHaveBeenCalled()});
+ it('opens image evidence separately from the default details',()=>{
+   const {select,openImageEvidence,action}=setup('shortlist');
+   const candidate=within(screen.getAllByRole('article')[0]);
+   fireEvent.click(candidate.getByText('完整判断与来源'));
+   fireEvent.click(candidate.getByRole('button',{name:'查看逐图证据'}));
+   expect(openImageEvidence).toHaveBeenCalledWith(1);
+   expect(select).not.toHaveBeenCalled();
+   expect(action).not.toHaveBeenCalled();
+ });
  it('uses only the existing favorite API on explicit action',async()=>{const favorite=vi.spyOn(projectApi,'favorite').mockResolvedValue({});setup('shortlist');expect(favorite).not.toHaveBeenCalled();fireEvent.click(screen.getByRole('button',{name:'收藏商品 #1'}));await waitFor(()=>expect(favorite).toHaveBeenCalledWith(3,1,true));expect(open).not.toHaveBeenCalled()});
  it('preserves unavailable report IDs as an explicit count',()=>{const d=shoppingFixture();d.report!.candidate_ids_json='[1,2,999]';setup('shortlist',d);expect(screen.getByText(/另有 1 件商品资料暂不可读取/)).toBeVisible()});
  it('distinguishes missing version information from a confirmed change',()=>{const d=shoppingFixture();delete d.report!.goal_revision;setup('shortlist',d);expect(screen.getByLabelText('候选来源与新鲜度')).toHaveTextContent('适用性待确认');expect(screen.getByLabelText('候选来源与新鲜度')).not.toHaveTextContent('已变化')});
@@ -52,7 +60,24 @@ describe('IME composition and filtered selection safety',()=>{
 describe('product pagination position',()=>{
  it('states the total pages for a single page',()=>{setup('products');expect(screen.getByRole('navigation',{name:'商品分页'})).toHaveTextContent('共 5 件 · 每页 40 件 · 第 1 / 1 页');expect(screen.getByRole('button',{name:'下一页'})).toBeDisabled()});
  it('shows zero pages for no results and disables both directions',()=>{setup('products');fireEvent.change(screen.getByRole('textbox',{name:'搜索商品'}),{target:{value:'完全不匹配'}});expect(screen.getByRole('navigation',{name:'商品分页'})).toHaveTextContent('共 0 件 · 每页 40 件 · 第 0 / 0 页');expect(screen.getByRole('button',{name:'上一页'})).toBeDisabled();expect(screen.getByRole('button',{name:'下一页'})).toBeDisabled()});
- it('uses actual filtered rows for multiple pages and last-page bounds',()=>{const d=shoppingFixture(),base=d.cards[0];d.cards=Array.from({length:85},(_,i)=>({...base,listing_id:i+1,title:`分页商品 ${i+1}`}));d.total=85;setup('products',d);expect(screen.getByRole('navigation',{name:'商品分页'})).toHaveTextContent('第 1 / 3 页');fireEvent.click(screen.getByRole('button',{name:'下一页'}));expect(screen.getByRole('navigation',{name:'商品分页'})).toHaveTextContent('第 2 / 3 页');fireEvent.click(screen.getByRole('button',{name:'下一页'}));expect(screen.getByRole('navigation',{name:'商品分页'})).toHaveTextContent('共 85 件 · 每页 40 件 · 第 3 / 3 页');expect(screen.getByRole('button',{name:'下一页'})).toBeDisabled()});
+ it('jumps directly to the last page and still supports adjacent pages',()=>{
+   const d=shoppingFixture(),base=d.cards[0];
+   d.cards=Array.from({length:341},(_,i)=>({...base,listing_id:i+1,title:`分页商品 ${i+1}`}));
+   d.total=d.cards.length;
+   setup('products',d,'&sort=new');
+   const pages=within(screen.getByRole('navigation',{name:'商品分页'}));
+   expect(pages.getByRole('button',{name:'第 1 页'})).toHaveAttribute('aria-current','page');
+   expect(pages.queryByRole('button',{name:'第 5 页'})).not.toBeInTheDocument();
+   fireEvent.click(pages.getByRole('button',{name:'第 9 页'}));
+   expect(pages.getByRole('button',{name:'第 9 页'})).toHaveAttribute('aria-current','page');
+   expect(pages.getByRole('button',{name:'下一页'})).toBeDisabled();
+   expect(screen.getByTestId('location')).toHaveTextContent('sort=new&page=8');
+   fireEvent.click(pages.getByRole('button',{name:'上一页'}));
+   expect(pages.getByRole('button',{name:'第 8 页'})).toHaveAttribute('aria-current','page');
+   fireEvent.change(screen.getByRole('textbox',{name:'搜索商品'}),{target:{value:'#341'}});
+   expect(pages.getByText(/第 1 \/ 1 页/)).toBeVisible();
+   expect(pages.queryByText('…')).not.toBeInTheDocument();
+ });
 });
 
 describe('field picker dismissal',()=>{

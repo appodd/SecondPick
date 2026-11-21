@@ -20,7 +20,7 @@ function fixture(): ProjectOverview {
 function mount(d = fixture()) {
   const go = vi.fn(), select = vi.fn(), action = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const tree = (data: ProjectOverview) => <QueryClientProvider client={client}><MemoryRouter><GoalContinuityProvider data={data}><Overview data={data} go={go} select={select} action={action} busy={false}/></GoalContinuityProvider></MemoryRouter></QueryClientProvider>;
+  const tree = (data: ProjectOverview) => <QueryClientProvider client={client}><MemoryRouter><GoalContinuityProvider data={data}><Overview data={data} go={go} select={select} openImageEvidence={vi.fn()} action={action} busy={false}/></GoalContinuityProvider></MemoryRouter></QueryClientProvider>;
   const view = render(tree(d));
   return { go, select, action, refresh: (data: ProjectOverview) => view.rerender(tree(data)) };
 }

@@ -26,8 +26,9 @@ import { ProjectGuide, projectGuide } from "./ProjectGuide";
 import { ProjectGoalCard } from './ProjectGoalCard';
 import "./overview.css";
 
-export function Overview({ data, go, select, busy, action }: {
+export function Overview({ data, go, select, openImageEvidence, busy, action }: {
   data: ProjectOverview; go: (view: string) => void; select: (id: number) => void; busy: boolean;
+  openImageEvidence: (id: number) => void;
   action: (fn: () => Promise<unknown>) => Promise<void>;
 }) {
   const locale = useLocale();
@@ -96,7 +97,7 @@ export function Overview({ data, go, select, busy, action }: {
       </aside>
     </div>
     <details className="sp-overview-more"><summary>{t("运行详情")}{" "}<span>{t("监控、研究任务与覆盖范围")}</span></summary><OverviewRuntime data={data} go={go}/></details>
-    <details className="sp-overview-more" onToggle={event => setVisualOpen(event.currentTarget.open)}><summary>{t("图片证据与视觉调查")}{" "}<span>{t("按需查看，不会自动分析图片")}</span></summary>{visualOpen ? <Panel><p className="sp-muted">{t("图片已缓存不代表 AI 已查看；AI 观察也不是独立核验。以下仅查看重点候选或收藏前 3 件，不重写已保存报告。")}</p><VisualInvestigation taskId={data.project.id} select={select}/>{(summary.candidates.length ? summary.candidates.map(c => c.id) : data.favorites).slice(0, 3).map(id => <VisualSummary key={id} taskId={data.project.id} listingId={id} select={select}/>)}{!summary.candidates.length && !data.favorites.length ? <p>{t("暂无明确重点范围，可在商品详情查看已有图片证据。")}</p> : null}</Panel> : null}</details>
+    <details className="sp-overview-more" onToggle={event => setVisualOpen(event.currentTarget.open)}><summary>{t("图片证据与视觉调查")}{" "}<span>{t("按需查看，不会自动分析图片")}</span></summary>{visualOpen ? <Panel><p className="sp-muted">{t("图片已缓存不代表 AI 已查看；AI 观察也不是独立核验。以下仅查看重点候选或收藏前 3 件，不重写已保存报告。")}</p><VisualInvestigation taskId={data.project.id} select={select}/>{(summary.candidates.length ? summary.candidates.map(c => c.id) : data.favorites).slice(0, 3).map(id => <VisualSummary key={id} taskId={data.project.id} listingId={id} select={openImageEvidence}/>)}{!summary.candidates.length && !data.favorites.length ? <p>{t("暂无明确重点范围，可在商品详情查看已有图片证据。")}</p> : null}</Panel> : null}</details>
     {report && <ProjectGuide key={`guide-${data.project.id}`} data={data} go={go}/>}
     {reading ? <FullResearchReport report={reading} latest={report} close={() => setReading(null)} readLatest={() => { if (report) setReading({ ...report }); }}/> : null}
   </div>;

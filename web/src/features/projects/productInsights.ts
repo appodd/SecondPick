@@ -9,7 +9,7 @@ import { assessmentBasis } from "../conversation/matchEvidence";
 
 export type MatchKind = "meets" | "outside" | "unknown" | "unjudged";
 const matchCopy: Record<MatchKind, string> = { meets: "初步符合", outside: "明确不符合", unknown: "待核实", unjudged: "尚未判断" };
-export const matchLabels = ui(matchCopy);
+export const matchFilterLabels = ui({ ...matchCopy, not_outside: "隐藏明确不符合" });
 export const aiLabels = ui({ candidate: "报告重点候选", consider: "可考虑", conditional: "有条件考虑", not_met: "不建议", insufficient_evidence: "证据不足", unresearched: "待逐项研究" });
 export type AiKind = keyof typeof aiLabels;
 type Assessment = AssessmentBatch["result"]["assessments"][number];
@@ -76,7 +76,20 @@ export function productInsights(data: ProjectOverview, sourceReady = true): Prod
   return { items, total: items.size, counts, candidateCount: [...items.values()].filter(item => item.candidate).length, version, reportConfirmed };
 }
 
-export function filterInsight(card: ProjectCard, insight: ProductInsight, params: URLSearchParams) {
-  const match = params.get("match"), ai = params.get("ai");
-  return (!match || match === "all" || insight.match === match) && (!ai || ai === "all" || (ai === "candidate" ? insight.candidate : ai === "unresearched" ? !insight.assessment && card.research_state !== "evaluated" : insight.assessment?.conclusion === ai));
+export function productFilters(params: URLSearchParams) {
+  const ai = params.get("ai") ?? "all";
+  return {
+    search: params.get("q") ?? "",
+    state: params.get("state") ?? "all",
+    match: params.get("match") ?? "all",
+    ai: ai === "candidate" ? "all" : ai,
+    candidateOnly: params.get("candidate") === "1" || ai === "candidate",
+  };
+}
+
+export function filterInsight(card: ProjectCard, insight: ProductInsight, { match, ai, candidateOnly }: ReturnType<typeof productFilters>) {
+  const matchesGoal = match === "all" || (match === "not_outside" ? insight.match !== "outside" : insight.match === match);
+  const matchesJudgment = ai === "all" || (ai === "unresearched"
+    ? !insight.assessment && card.research_state !== "evaluated" : insight.assessment?.conclusion === ai);
+  return matchesGoal && matchesJudgment && (!candidateOnly || insight.candidate);
 }

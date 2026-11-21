@@ -10,7 +10,7 @@ export function projectReturn(project: number, value: string | null, depth = 0, 
   if (url.origin !== "https://secondpick.local" || url.pathname !== `/projects/${project}` || !Object.hasOwn(sourceViews, view) || (!allowMarket && view === "products" && url.searchParams.get("display") === "market")) return fallback;
   // Copy only page presentation state, never an unrelated command or drawer parameter.
   const params = new URLSearchParams({ view });
-  for (const key of ["display", "q", "state", "sort", "match", "ai", "page", "fields", "compare", ...(allowMarket ? ["marketFor", "market_model", "market_chip", "market_memory", "market_storage", "market_screen", "market_year", "monitor", "logs", "run", "logRound"] : [])]) {
+  for (const key of ["display", "q", "state", "sort", "match", "ai", "candidate", "page", "fields", "compare", ...(allowMarket ? ["marketFor", "market_model", "market_chip", "market_memory", "market_storage", "market_screen", "market_year", "monitor", "logs", "run", "logRound"] : [])]) {
     const item = url.searchParams.get(key);
     if (item !== null) params.set(key, item);
   }
@@ -47,7 +47,7 @@ export function useEntryHref(project: number) {
 
 function scrollKey(pathname: string, search: string) {
   const params = new URLSearchParams(search), state = new URLSearchParams();
-  for (const key of ["view", "display", "q", "state", "sort", "match", "ai", "page", "fields", "marketFor"]) {
+  for (const key of ["view", "display", "q", "state", "sort", "match", "ai", "candidate", "page", "fields", "marketFor"]) {
     const value = params.get(key);
     if (value !== null) state.set(key, value);
   }

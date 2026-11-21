@@ -2,7 +2,7 @@ import { productResearchStatus } from "../../components/status/statusModel";
 import type { ProjectOverview } from "../../api/projectClient";
 import { candidateIds } from "./reportCandidates";
 export { candidateIds } from "./reportCandidates";
-import { filterInsight, productInsights, matchLabels, aiLabels, type ProductInsights } from "./productInsights";
+import { filterInsight, productFilters, productInsights, matchFilterLabels, aiLabels, type ProductInsights } from "./productInsights";
 
 export type AgentRole = "interpret" | "products" | "decision" | "planning" | "direction";
 export interface AgentScope { role: AgentRole; ids: number[]; label: string; question?: string; filters?: string; report?: ProjectOverview["report"]; researchContext?: string; studyId?:number;reportId?:number }
@@ -30,13 +30,22 @@ export function agentInstruction(scope: AgentScope, question: string) {
 
 export function filteredProducts(data: ProjectOverview, params: URLSearchParams, insights: ProductInsights = productInsights(data)) {
   const normalize = (value: string) => value.toLowerCase().replace(/(\d+)\s*g(?:b)?\b/gi, "$1gb");
-  const filter = params.get("state") ?? "all", search = params.get("q") ?? "";
+  const filters = productFilters(params);
   const matchRank = { meets: 0, unknown: 1, unjudged: 2, outside: 3 };
-  return [...new Map(data.cards.map(card => [card.listing_id, card])).values()].filter(card => (filter === "all" || card.research_state === filter) && normalize([card.title, `#${card.listing_id}`, card.location, card.seller_name].join(" ")).includes(normalize(search)) && filterInsight(card, insights.items.get(card.listing_id)!, params))
+  return [...new Map(data.cards.map(card => [card.listing_id, card])).values()].filter(card => (filters.state === "all" || card.research_state === filters.state) && normalize([card.title, `#${card.listing_id}`, card.location, card.seller_name].join(" ")).includes(normalize(filters.search)) && filterInsight(card, insights.items.get(card.listing_id)!, filters))
     .sort((a, b) => params.get("sort") === "price" ? (a.price_value ?? Infinity) - (b.price_value ?? Infinity) : params.get("sort") === "match" ? matchRank[insights.items.get(a.listing_id)!.match] - matchRank[insights.items.get(b.listing_id)!.match] || b.listing_id - a.listing_id : params.get("sort") === "ai" ? Number(insights.items.get(b.listing_id)!.candidate) - Number(insights.items.get(a.listing_id)!.candidate) || b.listing_id - a.listing_id : b.listing_id - a.listing_id);
 }
 export function productAgentScope(data: ProjectOverview, params: URLSearchParams, selected: number[] = []): AgentScope {
   if (selected.length) return { role: "products", ids: [...selected], label: `选中的 ${selected.length} 件商品；不是全部筛选结果` };
   const rows = filteredProducts(data, params);
-  return { role: "products", ids: rows.slice(0, 20).map(card => card.listing_id), label: `当前筛选结果前${Math.min(20, rows.length)}件，共${rows.length}件；按当前排序${params.get("display") === "market" ? "；商品库筛选，未带入行情配置筛选" : ""}`, filters: `搜索：${params.get("q") || "不限"}；研究覆盖：${params.get("state") && params.get("state") !== "all" ? productResearchStatus(params.get("state")!).label : "全部状态"}；条件匹配：${matchLabels[params.get("match") as keyof typeof matchLabels] ?? "全部"}；AI判断：${aiLabels[params.get("ai") as keyof typeof aiLabels] ?? "全部"}；排序：${({ price: "价格从低到高", match: "条件匹配优先", ai: "报告候选优先" } as Record<string, string>)[params.get("sort") ?? ""] ?? "最新入库"}` };
+  const filters = productFilters(params);
+  const coverage = filters.state === "all" ? "全部状态" : productResearchStatus(filters.state).label;
+  const match = matchFilterLabels[filters.match as keyof typeof matchFilterLabels] ?? "全部";
+  const ai = aiLabels[filters.ai as keyof typeof aiLabels] ?? "全部";
+  const sort = ({ price: "价格从低到高", match: "条件匹配优先", ai: "报告候选优先" } as Record<string, string>)[params.get("sort") ?? ""] ?? "最新入库";
+  return {
+    role: "products", ids: rows.slice(0, 20).map(card => card.listing_id),
+    label: `当前筛选结果前${Math.min(20, rows.length)}件，共${rows.length}件；按当前排序${params.get("display") === "market" ? "；商品库筛选，未带入行情配置筛选" : ""}`,
+    filters: `搜索：${filters.search || "不限"}；研究覆盖：${coverage}；条件匹配：${match}；AI判断：${ai}；排序：${sort}${filters.candidateOnly ? "；仅看 AI 报告候选" : ""}`,
+  };
 }

@@ -62,8 +62,24 @@ test("overview quotes real conclusions and per-item findings while the full repo
   await expect(reader.getByText("报告版本 1 的结尾。", { exact: true })).toBeVisible();
   expect(await reader.locator(".sp-report-content").first().evaluate(node => getComputedStyle(node).overflowY)).toBe("visible");
   await page.keyboard.press("Escape"); await expect(reader).toHaveCount(0);
-  await page.locator(".sp-overview-product").first().click(); await expect(page.getByRole("dialog", { name: "商品与卖家证据" })).toBeVisible();
+  await page.locator(".sp-overview-product").first().click();
+  const listing = page.getByRole("dialog", { name: "商品详情", exact: true });
+  await expect(listing.locator(".sp-listing-hero")).toBeVisible();
+  await expect(listing.getByRole("heading", { name: "条件匹配", exact: true })).toBeVisible();
+  await expect(listing.locator(".sp-listing-more")).not.toHaveAttribute("open");
+  await expect(listing.locator(".sp-listing-visual")).not.toHaveAttribute("open");
   await page.keyboard.press("Escape");
+  await expect(listing).toBeHidden();
+
+  const visualEvidence = page.locator("summary").filter({ hasText: "图片证据与视觉调查" });
+  await visualEvidence.click();
+  await page.getByRole("button", { name: "查看图片与逐条依据 →", exact: true }).click();
+  await expect(listing.locator(".sp-listing-visual")).toHaveAttribute("open");
+  await expect(listing.locator(".sp-listing-visual > summary")).toBeFocused();
+  await expect(listing.locator(".sp-listing-more")).not.toHaveAttribute("open");
+  await page.keyboard.press("Escape");
+  await expect(listing).toBeHidden();
+  await visualEvidence.click();
   expect(writes).toEqual([]); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   await page.screenshot({ path: info.outputPath("overview-compact.png"), fullPage: true });
 });

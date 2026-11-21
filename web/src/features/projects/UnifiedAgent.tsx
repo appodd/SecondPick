@@ -8,6 +8,7 @@ import {Modal,date,ProductThumbnail} from './projectUi';
 import {useGoalContinuity} from './GoalContinuity';
 import {useContextHref} from './contextNavigation';
 import {agentInstruction,productAgentScope,type AgentScope} from './agentContext';
+import {productFilters} from './productInsights';
 import {MonitorCreator} from './MonitorCreator';
 import {agentIntent} from './agentIntent';
 import {MessageCircle,ChevronDown,X} from 'lucide-react';
@@ -42,8 +43,9 @@ export function ProjectAgentProvider({data,view,selected=[],children}:{data?:Pro
  function projectScope(){setScope({role:'interpret',ids:[],label:'整个选购项目'})}
  const rawSelection=view==='products'?selected:view==='shortlist'?(params.get('compare')??'').split(',').filter(Boolean).map(Number):[];
  const selectionKey=rawSelection.join(',');
- const filterKey=view==='products' ? JSON.stringify(['q','state','match','ai','sort'].map(key=>params.get(key)??'')) : '';
- const hasFilters=!!params.get('q')||['state','match','ai'].some(key=>!!params.get(key)&&params.get(key)!=='all');
+ const filters=productFilters(params);
+ const filterKey=view==='products' ? JSON.stringify([filters,params.get('sort'),params.get('display')]) : '';
+ const hasFilters=!!filters.search||filters.candidateOnly||[filters.state,filters.match,filters.ai].some(value=>value!=='all');
  useEffect(()=>{
   if(!data)return;
   const previous=lastSelection.current;

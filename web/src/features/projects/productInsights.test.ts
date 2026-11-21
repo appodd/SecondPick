@@ -79,10 +79,15 @@ describe("current-goal product insights", () => {
     expect(filteredProducts(source, new URLSearchParams("match=outside&sort=price")).map(item => item.listing_id)).toEqual([2, 3]);
     expect(filteredProducts(source, new URLSearchParams("ai=consider")).map(item => item.listing_id)).toEqual([1]);
     expect(filteredProducts(source, new URLSearchParams("ai=candidate&state=summarized")).map(item => item.listing_id)).toEqual([4]);
+    expect(filteredProducts(source, new URLSearchParams("match=not_outside")).map(item => item.listing_id)).toEqual([5, 4, 1]);
+    const combined = new URLSearchParams("match=not_outside&candidate=1&ai=consider");
+    expect(productAgentScope(source, combined).ids).toEqual([1]);
+    expect(productAgentScope(source, combined).filters).toContain("仅看 AI 报告候选");
     expect(filteredProducts(source, new URLSearchParams("sort=match"))[0].listing_id).toBe(1);
     expect(productAgentScope(source, new URLSearchParams("match=outside&sort=price")).ids).toEqual([2, 3]);
     const url = "/projects/1?view=products&display=cards&match=outside&ai=all&sort=match&page=1";
     const back = projectReturn(1, url).href;
     expect(back).toContain("match=outside"); expect(back).toContain("ai=all");
+    expect(projectReturn(1, `/projects/1?view=products&${combined}`).href).toContain("candidate=1");
   });
 });

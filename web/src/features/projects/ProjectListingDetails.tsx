@@ -68,10 +68,10 @@ function ListingPriceRange({ reference, current, onMarket }: { reference?: Marke
 
 const questionKey = (value: string) => value.toLowerCase().replace(/^(?:请|请问|是否|能否|确认|核实)+/u, "").replace(/[^\p{L}\p{N}]/gu, "");
 
-export function ProjectListingDetails({ evidence, project, busy, action, error, onMarket, onQuestion, additional }: {
+export function ProjectListingDetails({ evidence, project, busy, action, error, onMarket, onQuestion, additional, openImageEvidence }: {
   evidence: ListingEvidence; project: ProjectOverview; busy: boolean; error?: string;
   action: (fn: () => Promise<unknown>) => Promise<void>;
-  onMarket: () => void; onQuestion: () => void; additional?: ReactNode;
+  onMarket: () => void; onQuestion: () => void; additional?: ReactNode; openImageEvidence?: boolean;
 }) {
   useLocale();
   const { listing_id: listingId, seller_fields: seller, current_quote: quote } = evidence;
@@ -163,7 +163,7 @@ export function ProjectListingDetails({ evidence, project, busy, action, error, 
     {questions.length > 0 && <section className="sp-listing-section" aria-label={t("待核实事项")}>
       <h3>{t("待核实事项")}</h3><ul className="sp-listing-questions">{questions.map(question => <li key={question}>{question}</li>)}</ul>
     </section>}
-    <VisualEvidence taskId={projectId} listingId={listingId} compact onQuestion={agent.data ? observation => {
+    <VisualEvidence taskId={projectId} listingId={listingId} compact initiallyOpen={openImageEvidence} onQuestion={agent.data ? observation => {
       onQuestion();
       agent.open(visualQuestionScope(observation));
     } : undefined} />

@@ -552,6 +552,7 @@
 }
 .sp-pagination {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   align-items: center;
   gap: 12px;
@@ -559,13 +560,35 @@
   color: #64748b;
   font-size: 12px;
 }
+.sp-pagination-controls,
+.sp-page-numbers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+.sp-page-numbers { padding: 0; margin: 0; list-style: none; }
+.sp-page-numbers li { display: flex; align-items: center; gap: 6px; }
+.sp-shell .sp-page-numbers button {
+  min-width: 32px;
+  padding-inline: 7px;
+  font-variant-numeric: tabular-nums;
+}
+.sp-shell .sp-page-numbers button[aria-current="page"] {
+  color: var(--sp-blue);
+  border-color: #bdcaff;
+  background: #eef2ff;
+  font-weight: 650;
+}
 .sp-product-summary { margin: 0 0 12px; }
-.sp-product-stats { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
-.sp-product-stats button { min-height: 32px; padding: 3px 9px; font-size: 12px; background: transparent; }
-.sp-product-stats button strong { color: var(--sp-ink); font-variant-numeric: tabular-nums; }
+.sp-product-stats { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
+.sp-product-total { color: var(--sp-muted); font-size: 12px; margin-inline-end: 5px; }
+.sp-product-stats button { min-height: 32px; padding: 4px 10px; font-size: 12px; }
+.sp-product-stats button strong { font-variant-numeric: tabular-nums; }
 .sp-product-stats button[aria-pressed="true"] { color: var(--sp-blue); border-color: #bdcaff; background: #eef2ff; }
 .sp-product-summary > p { margin: 6px 0 0; font-size: 11px; }
-.sp-filter-count { margin-left: auto; color: var(--sp-muted); font-size: 12px; white-space: nowrap; }
 .sp-product-insight { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 150px; max-width: 235px; }
 .sp-product-insight > small { flex: 0 0 100%; margin: 0; font-size: 11px; color: var(--sp-muted); }
 .sp-product-insight .sp-ai-excerpt { max-width: 225px; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
@@ -811,9 +834,6 @@
   }
   .sp-table-wrap {
     max-width: 100%;
-  }
-  .sp-pagination {
-    flex-wrap: wrap;
   }
   .sp-toolbar > * {
     max-width: 100%;

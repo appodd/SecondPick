@@ -13,7 +13,6 @@
 .sp-shell .sp-view-switch button:last-child{border-left:1px solid #d8e1f0}
 .ux2-filter-controls select{height:38px}
 .ux2-products .ux2-browser-meta{margin:8px 0}
-.ux2-products .sp-product-summary .sp-copy-help{margin:4px 0}
 
 /* A single disclosure marker and text indent at each respective content edge. */
 .sp-overview .sp-overview-more>summary,.sp-overview .sp-overview-disclosure>summary,:is(.sp-research-secondary,.sp-disclosure)>summary{display:flex;align-items:baseline;gap:8px;list-style:none;width:auto;margin:0;cursor:pointer;color:#526583;font-size:12px}

@@ -17,7 +17,8 @@ import { VisualSummary } from "../inspector/VisualSummary";
 import { evidenceText } from "../inspector/evidencePresentation";
 import "./shopping-workbench.css";
 
-export function Shortlist({data,select,action}:{data:ProjectOverview;select:(id:number)=>void;action:(fn:()=>Promise<unknown>)=>Promise<void>}) {
+export function Shortlist({data,select,openImageEvidence,action}:{data:ProjectOverview;select:(id:number)=>void;
+  openImageEvidence:(id:number)=>void;action:(fn:()=>Promise<unknown>)=>Promise<void>}) {
   useLocale();
   const [params,setParams]=useSearchParams(),agent=useProjectAgent(),goal=useGoalContinuity();
   const sourceReady=goal.state==='unversioned';
@@ -61,7 +62,7 @@ export function Shortlist({data,select,action}:{data:ProjectOverview;select:(id:
         <div className="ux2-evidence-columns"><section><h3>{t("已有依据支持")}</h3><DecisionEvidence points={item.supports} empty={t("暂无可确认的优势依据")}/></section><section><h3>{t("风险与冲突")}</h3><DecisionEvidence points={item.risks} empty={t("尚未列出，不代表没有风险")}/></section></div>
         <section className="ux2-card-unknowns"><h3>{t("购买前待核实")}</h3><DecisionEvidence points={item.unknowns} empty={item.assessment?'仍需结合实物和交易条件核对':'缺少逐项研究，不能仅凭标题或价格作判断'}/></section>
         <div className="ux2-card-footer"><button onClick={()=>select(item.card.listing_id)}>{t("查看商品与证据")}{" "}<ArrowRight size={14}/></button><button onClick={()=>ask(item)}>{t("准备追问")}</button><button aria-label={t("{0}商品 #{1}", [item.saved?t('取消收藏'):t('收藏'), item.card.listing_id])} disabled={saving!==undefined} onClick={()=>void favorite(item)}><Bookmark size={14} fill={item.saved?'currentColor':'none'}/>{saving===item.card.listing_id?t("保存中…"):item.saved?t("已收藏"):t("收藏")}</button></div>
-        <details className="sp-copy-help"><summary>{t("完整判断与来源")}</summary><p>{t("AI 判断不是独立核验；每条依据的来源见下方。")}{item.basis==='report'?t("以下保留报告当时的判断。"):''}</p>{item.assessment?<ConditionJudgments assessment={item.assessment} criteria={item.criteria}/>:null}<MarketReferenceSummary reference={data.market?.references[String(item.card.listing_id)]} select={select} compact/><Link to={contextual(marketHref(data.project.id,item.card.listing_id))}>{t("查看行情参考 →")}</Link><button onClick={()=>select(item.card.listing_id)}>{t("查看逐图证据")}</button></details>
+        <details className="sp-copy-help"><summary>{t("完整判断与来源")}</summary><p>{t("AI 判断不是独立核验；每条依据的来源见下方。")}{item.basis==='report'?t("以下保留报告当时的判断。"):''}</p>{item.assessment?<ConditionJudgments assessment={item.assessment} criteria={item.criteria}/>:null}<MarketReferenceSummary reference={data.market?.references[String(item.card.listing_id)]} select={select} compact/><Link to={contextual(marketHref(data.project.id,item.card.listing_id))}>{t("查看行情参考 →")}</Link><button onClick={()=>openImageEvidence(item.card.listing_id)}>{t("查看逐图证据")}</button></details>
       </article>)}
     </div>
     {!visible.length?<Panel className="ux2-shortlist-empty"><Bookmark size={28}/><h2>{source==='saved'?t("还没有收藏商品"):source==='report'?t("暂无可查看的报告候选"):t("先留下几件值得比较的商品")}</h2><p>{source==='report'?t("完成研究后，报告提及的候选会出现在这里。"):t("在全部商品中收藏感兴趣的商品，或等待研究形成候选。收藏不代表 AI 推荐。")}</p><Link to={contextual(`/projects/${data.project.id}?view=products`)}>{t("浏览全部商品 →")}</Link></Panel>:null}

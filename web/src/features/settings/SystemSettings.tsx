@@ -1,5 +1,5 @@
 import { uiText, t, useLocale } from '../../i18n';
-import { Link, useSearchParams, useLocation } from "react-router-dom";
+import { Link, useSearchParams, useLocation, useOutletContext } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { SettingsServices, visionSummaryKey } from "./SettingsServices";
 import { useEffect } from "react";
@@ -13,6 +13,8 @@ import { rememberedWorkspace } from "../projects/workspaceLocation";
 
 import { onboardingHref } from "./onboardingNavigation";
 import { VisionSettings } from "./VisionSettings";
+import { AutoCoverCache } from "../projects/AutoCoverCache";
+import type { ProjectOverview } from "../../api/projectClient";
 
 const tabs = [["overview", "设置概览", Layers], ["diagnostics", "基础与采集环境", Activity], ["xianyu", "闲鱼账户", ShieldCheck], ["codex", "AI 研究驱动", Zap], ["vision", "视觉模型", Sparkles]] as const;
 export function SystemSettings() {
@@ -24,6 +26,7 @@ export function SystemSettings() {
   const source = `${location.pathname}${location.search}`;
   const [params, setParams] = useSearchParams();
   const back = workspaceReturn(params.get("returnTo") || rememberedWorkspace());
+  const project = useOutletContext<ProjectOverview["project"] | undefined>();
   function section(key: string) { const next = new URLSearchParams(params); next.set("section", key); setParams(next); }
   const tab = tabs.some(([key]) => key === params.get("section")) ? params.get("section")! : "overview";
   const observedAt = Math.max(system.setup.dataUpdatedAt, system.browser.dataUpdatedAt);
@@ -41,7 +44,8 @@ export function SystemSettings() {
         {tab === "xianyu" ? <XianyuPanel system={system} /> : null}
         {tab === "codex" ? <CodexPanel system={system} /> : null}
         {tab === "vision" ? <VisionSettings /> : null}
-        {tab === "diagnostics" ? <DiagnosticsPanel system={system} /> : null}
+        {tab === "diagnostics" ? <><DiagnosticsPanel system={system} />{project &&
+          <AutoCoverCache key={project.id} taskId={project.id} projectTitle={project.title} />}</> : null}
       </div></div>
   </>;
 }

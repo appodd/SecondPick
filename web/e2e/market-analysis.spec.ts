@@ -105,11 +105,41 @@ test("product evidence has a market entry and navigation gains no new primary ma
   await fixture(page);
   await page.goto("/projects/10?view=shortlist");
   await page.getByRole("button", { name: /查看商品与证据/ }).first().click();
-  const detail = page.getByRole("dialog", { name: "商品与卖家证据", exact: true });
+  const detail = page.getByRole("dialog", { name: "商品详情", exact: true });
+  await expect(detail.locator(".sp-listing-hero")).toContainText(/¥5,?666/);
+  await expect(detail.getByRole("heading", { name: "条件匹配", exact: true })).toBeVisible();
+  await expect(detail.locator(".sp-listing-more")).not.toHaveAttribute("open");
+  await expect(detail.getByText("本商品调查与证据缺口")).toHaveCount(0);
   await detail.getByRole("button", { name: /查看行情参考/ }).click();
   await expect(detail).toBeHidden();
   await expect(page.getByLabel("挂牌价核心统计")).toContainText("9可用挂牌样本");
   await expect(page.getByRole("navigation", { name: "当前项目" }).getByRole("button", { name: "市场", exact: true })).toHaveCount(0);
+});
+
+test("shortlist image evidence opens directly and leaves general evidence folded", async ({ page }) => {
+  const { writes } = await fixture(page);
+  await page.route("**/api/projects/10/listings/101/visual-evidence", route => route.fulfill({ json: {
+    task_id: 10, listing_id: 101, images: [], observations: [], failures: [], execution_enabled: false,
+    approval_allowed: false, rejected_observations: 0, unavailable_images: 0,
+  } }));
+  await page.goto("/projects/10?view=shortlist");
+  const card = page.locator(".ux2-decision-card").first();
+  await card.getByText("完整判断与来源", { exact: true }).click();
+  await card.getByRole("button", { name: "查看逐图证据", exact: true }).click();
+  const detail = page.getByRole("dialog", { name: "商品详情", exact: true });
+  const images = detail.locator(".sp-listing-visual");
+  await expect(images).toHaveAttribute("open");
+  await expect(images.locator("summary")).toBeFocused();
+  await expect(images.getByRole("heading", { name: "图片观察与审批" })).toBeVisible();
+  await expect(detail.locator(".sp-listing-more")).not.toHaveAttribute("open");
+  await images.locator("summary").click();
+  await expect(images).not.toHaveAttribute("open");
+  await images.locator("summary").click();
+  await expect(images).toHaveAttribute("open");
+  await detail.getByRole("button", { name: "关闭商品详情" }).click();
+  await card.getByRole("button", { name: "查看商品与证据", exact: true }).click();
+  await expect(detail.locator(".sp-listing-visual")).not.toHaveAttribute("open");
+  expect(writes).toEqual([]);
 });
 
 test("camera models use their own comparison dimensions instead of requiring laptop attributes", async ({ page }) => {
@@ -292,6 +322,8 @@ test("seller analysis uses saved profile endpoint and truthfully reports cached 
   await page.route('**/api/projects/10/listings/101/seller',r=>r.fulfill({json:seller}));
   await page.route('**/api/projects/10/listings/101/seller/studies',async r=>{calls++;await r.fulfill({json:seller})});
   await page.goto('/projects/10?view=shortlist');await page.locator('.ux2-decision-card').first().getByRole('button',{name:'查看商品与证据',exact:true}).click();
-  const drawer=page.getByRole('dialog',{name:'商品与卖家证据',exact:true});await drawer.getByRole('button',{name:'复用已有研究档案',exact:true}).click();
+  const drawer=page.getByRole('dialog',{name:'商品详情',exact:true});
+  await drawer.getByText('更多商品与卖家证据',{exact:true}).click();
+  await drawer.getByRole('button',{name:'复用已有研究档案',exact:true}).click();
   await expect(drawer).toContainText('已复用该卖家的有效档案');await expect(drawer).toContainText('不自动访问卖家主页或补抓');expect(calls).toBe(1);
 });

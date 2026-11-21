@@ -75,7 +75,15 @@ test("listing drawer shows saved decision data, shares favorites and keeps resea
   await expect(drawer.getByRole("region", { name: "待核实事项" })).toHaveText(/电池循环次数是多少？/);
   await expect(drawer.getByRole("region", { name: "待核实事项" })).not.toContainText("须无拆修");
   await expect(drawer.getByRole("button", { name: "准备询问卖家" })).toHaveCount(0);
-  await expect(drawer.getByText("视觉执行已关闭")).toBeVisible();
+  const visual = drawer.locator(".sp-listing-visual");
+  const visualSummary = visual.locator("summary");
+  await expect(visualSummary.getByText("查看图片分析", { exact: true })).toBeVisible();
+  await expect(visualSummary.getByText("视觉执行已关闭", { exact: true })).toBeVisible();
+  await expect(visual).not.toHaveAttribute("open");
+  await visualSummary.press("Enter");
+  await expect(visual.getByRole("heading", { name: "图片观察与审批" })).toBeVisible();
+  await visualSummary.press("Enter");
+  await expect(visual).not.toHaveAttribute("open");
   await expect(drawer.getByRole("heading", { name: "AI 选购判断" })).toBeHidden();
   await page.screenshot({ path: info.outputPath("listing-decision-zh.png") });
 
@@ -98,6 +106,10 @@ test("listing drawer shows saved decision data, shares favorites and keeps resea
   const english = page.getByRole("dialog", { name: "Listing Details", exact: true });
   await expect(english.getByRole("link", { name: "Open Listing on Xianyu" })).toBeVisible();
   await expect(english.getByRole("region", { name: "Asking Price Reference" })).toContainText("Broad sample · 6 listings");
+  const englishVisual = english.locator(".sp-listing-visual > summary");
+  await expect(englishVisual.getByText("View Image Analysis", { exact: true })).toBeVisible();
+  await expect(englishVisual.getByText("Image analysis is disabled", { exact: true })).toBeVisible();
+  expect(await englishVisual.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
   expect(await english.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
   await page.screenshot({ path: info.outputPath("listing-decision-en-narrow.png") });
   await english.getByRole("button", { name: "Next listing" }).click();

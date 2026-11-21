@@ -1,6 +1,6 @@
 import { t, useLocale } from "../../i18n";
-import { useState, type ReactNode } from "react";
-import { ImagePlus } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, Image } from "lucide-react";
 import { VisualActions } from "./VisualActions";
 import { VisualInvestigationEntry } from "./VisualInvestigation";
 import { ObservationReview } from "./ObservationReview";
@@ -35,18 +35,33 @@ const freshnessReasons:Record<string,string>={
   valid_uncertainty_not_positive_evidence:"只记录看不清或未展示，不作为符合条件的依据"
 };
 
-export function VisualEvidence({taskId,listingId,studyId,referencedByStudy,onQuestion,compact=false}:{taskId:number;listingId?:number;studyId?:number;referencedByStudy?:number;onQuestion?:(o:VisualObservation)=>void;compact?:boolean}) {
+export function VisualEvidence({taskId,listingId,studyId,referencedByStudy,onQuestion,compact=false,initiallyOpen=false}:{
+  taskId:number;listingId?:number;studyId?:number;referencedByStudy?:number;
+  onQuestion?:(o:VisualObservation)=>void;compact?:boolean;initiallyOpen?:boolean}) {
   useLocale();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initiallyOpen);
+  const summary = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!compact || !initiallyOpen) return;
+    const frame = requestAnimationFrame(() => summary.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [compact, initiallyOpen]);
   const base=`/api/projects/${taskId}/listings/${listingId}`;
   const query=useQuery({queryKey:["visual-evidence",taskId,listingId,studyId],retry:false,
     queryFn:()=>request<VisualView>(studyId?`/api/projects/${taskId}/visual-studies/${studyId}`:`${base}/visual-evidence`),staleTime:0});
   const data=query.data;
   const available = !query.error && data && Array.isArray(data.images) && Array.isArray(data.observations);
+  const compactStatus = query.isLoading ? t("读取状态…") : !available ? t("视觉证据暂不可用")
+    : !data.execution_enabled ? t("视觉执行已关闭") : !data.approval_allowed ? t("暂不能发起审批") : null;
   function panel(content?: ReactNode) {
-    return compact ? <details className="sp-listing-visual" onToggle={event => setOpen(event.currentTarget.open)}>
-      <summary><ImagePlus size={16} aria-hidden="true"/>{t(available && data.execution_enabled ? "分析图片" : "查看图片分析")}
-        <small>{query.isLoading ? t("读取状态…") : !available ? t("视觉证据暂不可用") : !data.execution_enabled ? t("视觉执行已关闭") : !data.approval_allowed ? t("暂不能发起审批") : null}</small>
+    return compact ? <details className="sp-listing-visual" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary ref={summary}>
+        <span className="sp-listing-visual-icon"><Image size={16} aria-hidden="true" /></span>
+        <span className="sp-listing-visual-label">
+          <span>{t(available && data.execution_enabled ? "分析图片" : "查看图片分析")}</span>
+          {compactStatus && <small className="sp-listing-visual-status">{compactStatus}</small>}
+        </span>
+        <ChevronDown className="sp-listing-visual-chevron" size={15} aria-hidden="true" />
       </summary>{open && content}
     </details> : content;
   }
