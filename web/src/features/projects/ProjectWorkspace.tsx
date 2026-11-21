@@ -1,5 +1,5 @@
 import { uiText, t, useLocale, LanguageSelector } from '../../i18n';
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Link,
   Outlet,
@@ -9,11 +9,12 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Sparkles, Layers, Plus, Settings } from "lucide-react";
+import { ChevronLeft, ChevronRight, Sparkles, Layers, Plus, Settings } from "lucide-react";
 import { api } from "../../api/client";
 import { projectApi } from "../../api/projectClient";
-import { ListingEvidencePanel } from "../inspector/ListingEvidencePanel";
 import { ResponsiveDrawer } from "../../components/layout/ResponsiveDrawer";
+import { ProjectListingDetails } from "./ProjectListingDetails";
+import { ListingEvidencePanel } from "../inspector/ListingEvidencePanel";
 import { SellerResearch } from "./SellerResearch";
 import { Investigations } from "./Investigations";
 import { EvidenceChanges } from "./EvidenceChanges";
@@ -88,8 +89,20 @@ export function ProjectWorkspace() {
   useEffect(() => { setMobileMenu(false); }, [location.pathname, view]);
   const [selected, setSelected] = useState<number[]>([]);
   const [listing, setListing] = useState<number>();
+  const listingBody = useRef<HTMLDivElement>(null);
+  const [listingSequence, setListingSequence] = useState<number[]>([]);
+  const listingIndex = listing === undefined ? -1 : listingSequence.indexOf(listing);
+  const productDrawer = view === "products";
+  useLayoutEffect(() => {
+    if (listingBody.current?.parentElement) listingBody.current.parentElement.scrollTop = 0;
+  }, [listing]);
+  function openListing(listingId: number, sequence: number[] = []) {
+    setListingSequence(sequence);
+    setListing(listingId);
+  }
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const actionPending = useRef(false);
   const queryClient = useQueryClient();
   async function projectUpdated(target: ProjectManagementAction) {
     const taskId = target.task.id;
@@ -134,7 +147,8 @@ export function ProjectWorkspace() {
     } else setParams({ view: next });
   }
   async function action(fn: () => Promise<unknown>) {
-    if (busy) return;
+    if (actionPending.current) return;
+    actionPending.current = true;
     setBusy(true);
     setError("");
     try {
@@ -143,6 +157,7 @@ export function ProjectWorkspace() {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      actionPending.current = false;
       setBusy(false);
     }
   }
@@ -326,7 +341,7 @@ export function ProjectWorkspace() {
                 key={`overview-${id}`}
                 data={data}
                 go={next => navigate(contextHref(id, `/projects/${id}?view=${next}`, `${location.pathname}${location.search || "?view=overview"}`))}
-                select={setListing}
+                select={openListing}
                 busy={busy}
                 action={action}
               />
@@ -336,13 +351,13 @@ export function ProjectWorkspace() {
                 data={data}
                 selected={selected}
                 setSelected={setSelected}
-                select={setListing}
+                select={openListing}
                 action={action}
                 busy={busy}
               />
             ) : null}
             {view === "shortlist" ? (
-              <Shortlist data={data} select={setListing} action={action} />
+              <Shortlist data={data} select={openListing} action={action} />
             ) : null}
             {view === "monitors" ? (
               <Monitors
@@ -352,27 +367,33 @@ export function ProjectWorkspace() {
               />
             ) : null}
             {view === "research" ? (
-              <Research data={data} action={action} busy={busy} select={setListing} />
+              <Research data={data} action={action} busy={busy} select={openListing} />
             ) : null}
           </>
         ) : null}
       </main>
       {data && !isSettings ? <GoalAdjustment data={data} hideTrigger /> : null}
-      <SharedAgentPanel select={setListing} />
+      <SharedAgentPanel select={openListing} />
       {management && <ProjectManagement key={`${management.task.id}:${management.kind}`} target={management}
         close={() => setManagement(undefined)} updated={target => void projectUpdated(target)} />}
-      {listing !== undefined ? (
+      {listing !== undefined && data ? (
+        <div className={productDrawer ? "sp-listing-drawer" : undefined}>
         <ResponsiveDrawer
-          title={t("商品与卖家证据")}
+          title={t(productDrawer ? "商品详情" : "商品与卖家证据")}
           triggerLabel={t("查看选中商品")}
+          headerActions={listingIndex >= 0 && listingSequence.length > 1 ? <div className="sp-listing-nav">
+            <button type="button" className="icon-button" aria-label={t("上一件商品")} disabled={listingIndex === 0}
+              onClick={() => setListing(listingSequence[listingIndex - 1])}><ChevronLeft size={18} aria-hidden="true"/></button>
+            <button type="button" className="icon-button" aria-label={t("下一件商品")} disabled={listingIndex === listingSequence.length - 1}
+              onClick={() => setListing(listingSequence[listingIndex + 1])}><ChevronRight size={18} aria-hidden="true"/></button>
+          </div> : undefined}
           open
           onOpenChange={(open) => {
             if (!open) setListing(undefined);
           }}
         >
-          <div className="sp-detail">
-            <Investigations id={id} listing={listing} />
-            {data ? <EvidenceChanges data={data} listing={listing} /> : null}
+          <div className="sp-detail" key={listing} ref={listingBody}>
+            {!productDrawer && <><Investigations id={id} listing={listing} /><EvidenceChanges data={data} listing={listing} /></>}
             {evidence.isLoading ? (
               <p>{t("加载证据…")}</p>
             ) : evidence.error ? (
@@ -380,13 +401,17 @@ export function ProjectWorkspace() {
                 {evidence.error.message}
                 <button onClick={() => evidence.refetch()}>{t("重试")}</button>
               </p>
-            ) : evidence.data ? (
-              <>
-                <ListingEvidencePanel taskId={id} project={data} beforeQuestion={() => setListing(undefined)} marketReference={() => { setListing(undefined); navigate(contextHref(id, marketHref(id, listing), `${location.pathname}${location.search || "?view=overview"}`)); }} sellerResearch={<SellerResearch key={listing} id={id} listing={listing} evidence={evidence.data} studies={data?.studies} />} evidence={evidence.data} imageUrls={data?.cards.filter(card => card.listing_id === listing && card.image_url).map(card => card.image_url!) ?? []} />
-              </>
-            ) : null}
+            ) : evidence.data && productDrawer ? <ProjectListingDetails evidence={evidence.data} project={data} busy={busy} action={action} error={error}
+              onQuestion={() => setListing(undefined)}
+              onMarket={() => { setListing(undefined); navigate(contextHref(id, marketHref(id, listing), `${location.pathname}${location.search || "?view=overview"}`)); }}
+              additional={<><Investigations id={id} listing={listing} /><EvidenceChanges data={data} listing={listing} /></>} /> : evidence.data ?
+              <ListingEvidencePanel taskId={id} project={data} evidence={evidence.data} beforeQuestion={() => setListing(undefined)}
+                marketReference={() => { setListing(undefined); navigate(contextHref(id, marketHref(id, listing), `${location.pathname}${location.search || "?view=overview"}`)); }}
+                sellerResearch={<SellerResearch id={id} listing={listing} evidence={evidence.data} studies={data.studies} />}
+                imageUrls={data.cards.filter(card => card.listing_id === listing && card.image_url).map(card => card.image_url!)} /> : null}
           </div>
         </ResponsiveDrawer>
+        </div>
       ) : null}
     </GoalContinuityProvider></ProjectAgentProvider>
       {/* Keep the creation drawer outside the project-keyed Agent context. */}

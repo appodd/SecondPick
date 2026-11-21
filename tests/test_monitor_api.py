@@ -19,7 +19,9 @@ def anyio_backend():
 @pytest.fixture
 async def client(tmp_path):
     config = tmp_path / "config.toml"
-    config.write_text(f'database_path="{(tmp_path / "test.sqlite").as_posix()}"\n[monitor_engine]\nenabled=true\n', encoding="utf-8")
+    config.write_text(f'database_path="{(tmp_path / "test.sqlite").as_posix()}"\n'
+                      f'browser_profile_dir="{(tmp_path / "profile").as_posix()}"\n'
+                      f'[monitor_engine]\nenabled=true\nwork_dir="{(tmp_path / "engine").as_posix()}"\n', encoding="utf-8")
     app = create_app(config, tmp_path / "settings.json")
     app.state.monitor_engine = BlockingEngine()
     app.state.codex_runtime = FakeRunner(block=True)
@@ -106,6 +108,13 @@ async def test_unverified_login_rejects_start_and_resume_without_spending_rounds
     assert store.list(client.task_id) == [before]
     assert not client.app.state.monitor_engine.started.is_set()
     assert (await client.post(f"{url}/{monitor['id']}/stop")).status_code == 200
+    if auth == "invalid":
+        # A legacy invalid state acquires a durable guard. The generic setter
+        # cannot stand in for successful manual verification and snapshot handoff.
+        from shopping_agent.browser_jobs import BrowserJobError
+        with pytest.raises(BrowserJobError, match="安全限制"):
+            client.app.state.browser_store.set_auth("verified")
+        return
     client.app.state.browser_store.set_auth("verified")
     assert (await client.post(f"{url}/{monitor['id']}/resume")).status_code == 200
 
@@ -160,7 +169,8 @@ async def test_pool_count_uses_unique_task_candidates_and_includes_existing_data
 
 async def test_disabled_configuration_does_not_start_monitoring(tmp_path):
     config = tmp_path / "config.toml"
-    config.write_text(f'database_path="{(tmp_path / "db.sqlite").as_posix()}"\n', encoding="utf-8")
+    config.write_text(f'database_path="{(tmp_path / "db.sqlite").as_posix()}"\n'
+                      f'browser_profile_dir="{(tmp_path / "profile").as_posix()}"\n', encoding="utf-8")
     app = create_app(config, tmp_path / "settings.json")
     app.state.codex_runtime = FakeRunner(block=True)
     async with app.router.lifespan_context(app):
@@ -207,11 +217,66 @@ async def test_second_service_rejected_before_it_can_recover_running_monitor(cli
     assert row["id"] == monitor["id"] and row["state"] == "running"
 
 
+async def test_startup_recovers_worker_challenge_before_probe_or_window_dispatch(tmp_path):
+    from shopping_agent.browser_jobs import BrowserJobStore
+    from shopping_agent.config import AppConfig, MonitorEngineConfig
+    from shopping_agent.goofish_status import WorkerStatus
+    from shopping_agent.monitor_logs import monitor_directory
+    from shopping_agent.monitoring import MonitorStore
+    from shopping_agent.project_research import ProjectResearch
+
+    database = tmp_path / "db.sqlite"
+    work = tmp_path / "work"
+    config = AppConfig(database_path=database, monitor_engine=MonitorEngineConfig(work_dir=work))
+    store = MonitorStore(config)
+    with connect(database) as conn:
+        task_id = create_research_task(conn, "fixture", "fixture", "")
+    runner = FakeRunner(block=True)
+    research = ProjectResearch(config, runner, store)
+    scope = dict(keyword="fixture", max_pages=1, max_items=1, interval_seconds=1800, collect_seller_profiles=False)
+    monitor_id = research.create_window(task_id, "fixture", "ongoing", None, scope)["monitor_id"]
+    auth = BrowserJobStore(config)
+    auth.set_auth("verified")
+    claimed = store.claim_due()
+    directory = monitor_directory(config, monitor_id)
+    directory.mkdir(parents=True)
+    status = WorkerStatus(directory)
+    status.round_id = claimed["round_id"]
+    status.update("collecting", verification_state="SUSPECTED")
+
+    launch = tmp_path / "config.toml"
+    launch.write_text(f'database_path="{database.as_posix()}"\n'
+                      f'browser_profile_dir="{(tmp_path / "profile").as_posix()}"\n'
+                      f'[monitor_engine]\nenabled=true\nwork_dir="{work.as_posix()}"\n',
+                      encoding="utf-8")
+    calls = []
+
+    async def forbidden_probe(*args):
+        calls.append(True)
+        raise AssertionError("Locked sessions must not probe")
+
+    app = create_app(launch, tmp_path / "settings.json")
+    app.state.monitor_engine = BlockingEngine()
+    app.state.codex_runtime = runner
+    app.state.session_probe = forbidden_probe
+    async with app.router.lifespan_context(app):
+        auth_state = app.state.browser_store.status()
+        assert auth_state["auth_status"] == "verified"
+        assert auth_state["manual_requirement"]["reason"] == "verification_inconclusive"
+        window = app.state.project_research.windows(task_id)["items"][0]
+        assert window["runs"][0]["state"] == "failed"
+        assert window["runs"][0]["error"] == "verification_inconclusive"
+        assert window["monitor"]["state"] == "needs_attention"
+        assert window["monitor"]["next_run_at"] is None
+        assert not app.state.monitor_engine.started.is_set() and not calls
+
+
 async def test_clean_shutdown_releases_service_lock_and_failed_shutdown_retains_it(tmp_path):
     from shopping_agent.service_lease import ServiceLease
     database = tmp_path / "db.sqlite"
     config = tmp_path / "config.toml"
-    config.write_text(f'database_path="{database.as_posix()}"\n', encoding="utf-8")
+    config.write_text(f'database_path="{database.as_posix()}"\n'
+                      f'browser_profile_dir="{(tmp_path / "profile").as_posix()}"\n', encoding="utf-8")
     app = create_app(config, tmp_path / "settings.json")
     app.state.codex_runtime = FakeRunner(block=True)
     async with app.router.lifespan_context(app):

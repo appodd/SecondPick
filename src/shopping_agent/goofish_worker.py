@@ -15,6 +15,7 @@ if __package__:
     from .goofish_evidence import DetailEvidenceTap, retain_search_images
     from .goofish_failure_guard import FailureGuard
     from .goofish_pipeline import EvidenceJournal, collection_dispatcher, price_recorder
+    from .goofish_progress import CollectionProgress
     from .goofish_status import WorkerStatus
     from .goofish_control_flow import CompatibilityError, repair_detail_control_flow
     from .goofish_browser import CredentialError, monitor_cookies, protected_playwright, MAX_CREDENTIAL_BYTES
@@ -25,6 +26,7 @@ else:
     from goofish_evidence import DetailEvidenceTap, retain_search_images
     from goofish_failure_guard import FailureGuard
     from goofish_pipeline import EvidenceJournal, collection_dispatcher, price_recorder
+    from goofish_progress import CollectionProgress
     from goofish_status import WorkerStatus
     from goofish_control_flow import CompatibilityError, repair_detail_control_flow
     from goofish_browser import CredentialError, monitor_cookies, protected_playwright, MAX_CREDENTIAL_BYTES
@@ -62,24 +64,38 @@ async def collect(root, directory, *, status=None):
 
     def safety_stopped(event):
         outcome["error_code"] = event["error_code"]
-        outcome["safety_stop"] = {"round_id": job["round_id"], **event}
+        stop_event = {"round_id": job["round_id"], **event}
+        # The parent settles from this fixed-size summary. The full trace has
+        # its own file and can grow independently of the outcome protocol.
+        outcome["safety_stop"] = {key: stop_event[key] for key in (
+            "round_id", "error_code", "verification_state", "observation_reason",
+            "business_code", "verification_frame_confirmed", "signal",
+            "verification_control_visible", "verification_prompt_visible",
+        ) if key in stop_event}
         try:
             logs.mkdir(exist_ok=True)
             with (logs / f"safety-stop-{job['round_id']}-{event['error_code']}.json").open("x", encoding="utf-8") as stream:
-                json.dump(outcome["safety_stop"], stream)
-            print(json.dumps(outcome["safety_stop"]), flush=True)
+                json.dump(stop_event, stream)
+            print(json.dumps(stop_event), flush=True)
         finally:
-            status.update("collecting", event["error_code"])
+            status.update("collecting", event["error_code"], verification_state=event["verification_state"])
 
-    safety = CollectionSafety(on_stop=safety_stopped)
+    safety = CollectionSafety(on_stop=safety_stopped,
+        on_pending=lambda: status.update("collecting", verification_state="SUSPECTED"))
 
-    def control_failure(code, *, business_code=None, widget=None, widget_page=None):
+    def control_failure(code, *, business_code=None, widget=None):
         # Latch before finally/dispatcher cleanup, so cleanup errors cannot
         # turn a detected login/verification failure into an apparent success.
-        safety.latch(code, widget if widget is not None else safety.latest("detail"), business_code,
-                     widget_page=widget_page)
+        safety.latch(code, widget if widget is not None else safety.latest("detail"), business_code)
 
-    repair_detail_control_flow(scraper, on_control_failure=control_failure)
+    async def observe_widget(page, widget):
+        safety.suspect(page, widget)
+        await safety.wait_for_observation(page)
+
+    stats = {}
+    progress = (CollectionProgress(job["max_pages"], job["max_items"], stats, safety)
+                if callable(getattr(scraper, "advance_search_page", None)) else None)
+    repair_detail_control_flow(scraper, on_control_failure=control_failure, on_suspected=observe_widget, progress=progress)
     # Own the approved context baseline in SecondPick; leave upstream's
     # navigator initialization unchanged and do not copy it to the probe.
     scraper._default_context_options = browser_compatibility_options
@@ -90,13 +106,15 @@ async def collect(root, directory, *, status=None):
         def record_failure(self, task_key, reason, **kwargs):
             nonlocal failure_recorded
             message = str(reason).lower()
-            code = (
-                "login_required" if any(s in message for s in ("login", "登录", "passport")) else
-                "verification_required" if any(s in message for s in ("validate", "verification", "baxia", "middleware_frame_widget", "风控", "验证")) else
-                "engine_failed"
-            )
-            if outcome["error_code"] in {"login_required", "verification_required"}:
+            # The typed detector publishes strong signals before upstream
+            # unwinds. Generic exception text cannot prove a challenge or expiry.
+            code = ("verification_inconclusive"
+                    if any(s in message for s in ("validate", "verification", "baxia", "middleware_frame_widget", "风控", "验证"))
+                    else "engine_failed")
+            if outcome["error_code"] in CONTROL_ERRORS:
                 code = outcome["error_code"]
+            if code == "verification_inconclusive" and not safety.blocked:
+                safety.latch(code, {"observation_reason": "no_confirming_evidence"})
             # Keep upstream's state transition, immediate-pause override and
             # cookie mtime. Persist a fixed category instead of raw exceptions.
             result = super().record_failure(task_key, code, **kwargs)
@@ -119,7 +137,6 @@ async def collect(root, directory, *, status=None):
         if outcome["error_code"] is None:
             outcome["error_code"] = code
 
-    stats = {}
     # Observe only the detail JSON already fetched by upstream. No browser,
     # request, retry, concurrency or failure-control behavior is changed.
     try:
@@ -172,22 +189,24 @@ async def collect(root, directory, *, status=None):
         safety.owner = scraping
         await scraping
     except asyncio.CancelledError:
-        if safety.error_code not in CONTROL_ERRORS:
+        if not safety.blocked:
             raise
     except Exception:
-        if outcome["error_code"] not in {"login_required", "verification_required"}:
-            raise
+        if not safety.blocked:
+            pipeline_error("engine_failed")
         # A close/join error must not erase the already detected control failure.
     finally:
+        await safety.wait_for_observation()
         for instance in dispatcher.instances:
             instance.cancel_pending()
         await asyncio.gather(*(instance.join() for instance in dispatcher.instances), return_exceptions=True)
         await safety.close()
     if safety.error_code:
         outcome["error_code"] = safety.error_code
-        if stop_event := outcome.get("safety_stop"):
-            stop_event.update(safety.event)
+        if safety.event:
+            stop_event = {"round_id": job["round_id"], **safety.event}
             stop_event["requests_denied_after_latch"] = safety.requests_denied_after_latch
+            stop_event["request_denials"] = safety.request_denial_summary()
             event_path = logs / f"safety-stop-{job['round_id']}-{safety.error_code}.json"
             pending = event_path.with_suffix(".tmp")
             try:
@@ -208,8 +227,14 @@ async def collect(root, directory, *, status=None):
         "paused_until": state.get("paused_until"),
     }
     outcome["collection"] = stats
+    if progress is not None:
+        outcome["coverage"] = progress.summary(outcome["error_code"])
+        if outcome["coverage"]["state"] == "failed" and outcome["error_code"] is None:
+            outcome["error_code"] = "engine_search_failed"
     try:
         status.update("completed", outcome["error_code"])
+    except OSError:
+        pass  # A failed advisory status write must not replace the completed outcome.
     except Exception:
         if outcome["error_code"] not in CONTROL_ERRORS:
             raise
@@ -232,9 +257,10 @@ def main():
         outcome = {"error_code": "engine_version_unsupported"}
     except Exception:
         # A diagnostic/cleanup failure after detection cannot hide verification.
-        if status.error_code in {"login_required", "verification_required"}:
-            outcome = {"error_code": status.error_code}
+        if status.error_code in CONTROL_ERRORS or status.verification_state == "SUSPECTED":
+            outcome = {"error_code": status.error_code or "verification_inconclusive"}
         # Never export raw engine exceptions, URLs, cookies or local paths.
+    outcome["worker_phase"] = status.phase
     try:
         status.update(status.phase, outcome["error_code"])
     except OSError:

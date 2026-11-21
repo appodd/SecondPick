@@ -1,10 +1,9 @@
 import { t, useLocale } from "../../i18n";
-import {AutoCoverCache} from './AutoCoverCache';
 import { useRef, useState } from "react";
 import { useSearchParams, Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { projectApi, type WindowMonitor } from "../../api/projectClient";
-import { monitorApi, monitorErrors, type Monitor } from "../../api/monitorClient";
+import { monitorApi, monitorCoverageMessage, monitorErrorMessage, type Monitor } from "../../api/monitorClient";
 import { MonitorCreator } from "./MonitorCreator";
 import { Panel, date } from "./projectUi";
 import { MonitorLogDetail } from "./MonitorLogDetail";
@@ -70,14 +69,14 @@ export function Monitors({ id }: { id: number; action?: (fn: () => Promise<unkno
           <div className="mt-row-meta"><span>{monitorMode(task)} · {monitorCycle(task)}</span><StatusBadge status={monitorTaskExecution(task)} live />{task.monitor ? <span>{t("已尝试")}{" "}{task.monitor.rounds} {" "}{t("轮采集")}</span> : null}</div>
           {task.monitor ? <MonitorRecentRun monitor={task.monitor} /> : <p className="sp-muted">{t("监控数据不完整，操作暂不可用。")}</p>}
           {task.monitor && Object.keys(task.monitor.result).length ? <dl className="mt-outcome" aria-label={t("最近一次采集结果")}><div><dt>{t("本轮搜索记录")}</dt><dd>{task.monitor.result.search_cards?.imported ?? "—"}</dd></div><div><dt>{t("详情采集成功")}</dt><dd>{task.monitor.result.collection?.raw_saved ?? "—"}</dd></div><div><dt>{t("当时商品库")}</dt><dd>{task.monitor.result.candidate_pool_count ?? "—"}</dd></div></dl> : null}
-          {task.monitor?.error_code ? <p role="status" className="sp-muted">{monitorErrors[task.monitor.error_code] ?? t("本轮未完成，请查看采集日志。")}</p> : null}
+          {task.monitor?.result.coverage && task.monitor.state !== "running" ? <p className="sp-muted">{monitorCoverageMessage(task.monitor)}</p> : null}
+          {task.monitor?.error_code ? <p role="status" className="sp-muted">{monitorErrorMessage(task.monitor) ?? t("本轮未完成，请查看采集日志。")}</p> : null}
           <div className="mt-row-actions"><button onClick={() => detail(task)}>{t("查看详情")}</button><button ref={node => { if (node) rowButtons.current.set(`logs:${task.id}`, node); }} disabled={!task.monitor} onClick={() => logs(task)}>{t("查看采集日志")}</button><MonitorTaskActions task={task} projectId={id} compact /></div>
         </article>
       </StatusSnapshot>)}</div>
       {query.isSuccess && native.isSuccess && !tasks.length ? <div className="mt-empty"><h3>{t("还没有监控任务")}</h3><p>{t("创建草案并确认后才启动采集。")}</p></div> : null}
       <details className="mt-source-note"><summary>{t("数据状态与兼容入口")}</summary><StatusSnapshot {...summarySnapshot}><SnapshotNotice /></StatusSnapshot><p>{t("已入库商品的 Agent 研究独立继续。执行窗口和采集器轮次分别保存，不能混用编号。")}</p><Link to={entry(`/tasks/${id}?tab=monitor`)}>{t("查看原有范围管理与采集诊断 ↗")}</Link></details>
     </Panel>
-    <AutoCoverCache taskId={id}/>
     {(logId ?? detailId) && !selected && query.isSuccess && native.isSuccess ? <Panel><p role="status">{t("该监控未在当前项目的已读取任务中找到。")}</p><button onClick={() => update({ monitor: undefined, logs: undefined, run: undefined, logRound: undefined })}>{t("返回任务列表")}</button></Panel> : null}
     {selected && !editing ? <StatusSnapshot {...snapshot(selected)}>{logId && selected.monitor ? <MonitorLogDetail task={selected} selectedRun={runId}
       initialRound={/^[0-9a-f]{32}$/.test(params.get("logRound") ?? "") ? params.get("logRound")! : ""}

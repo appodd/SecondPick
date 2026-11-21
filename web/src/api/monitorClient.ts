@@ -1,4 +1,4 @@
-import { ui } from "../i18n";
+import { t, ui } from "../i18n";
 import { request } from "./client";
 
 export type MonitorState = "waiting" | "running" | "paused" | "stopped" | "needs_attention";
@@ -6,15 +6,26 @@ export interface MonitorScope {
   keyword: string; max_pages: number; max_items: number; interval_seconds: number;
   max_rounds: number; collect_seller_profiles: boolean;
 }
+interface CollectionCoverage {
+  state: "complete" | "empty" | "partial" | "failed";
+  pages_requested: number;
+  pages_completed: number;
+  detail_attempted: number;
+  detail_failed: number;
+  first_failed_page?: number;
+  search_stop?: string;
+}
 export interface Monitor extends MonitorScope {
   id: number; task_id: number; state: MonitorState; desired_state: "paused" | "stopped" | null;
   rounds: number; imported: number; next_run_at: string | null; error_code: string | null;
   updated_at: string;
   result: {
     candidate_pool_count?: number; collection?: { raw_saved?: number; seller_records_saved?: number; seller_profile_failures?: number };
+    coverage?: CollectionCoverage;
     imported?: number; search_cards?: { imported?: number }; price_observations?: { imported?: number };
     sync_pending?: boolean; diagnostics_available?: boolean;
-    worker_status?: { phase: string; error_code: string | null };
+    worker_status?: { phase: string; error_code: string | null; verification_state?: "SUSPECTED" | "CONFIRMED" | "INCONCLUSIVE" };
+    verification_evidence?: "confirmed" | "suspected" | "inconclusive";
     retention?: { warning: boolean };
   };
 }
@@ -64,7 +75,8 @@ export const monitorApi = {
 export const monitorErrors: Record<string, string> = ui({
   service_restarted: "服务已重启，监控已暂停。核对原范围后可恢复。",
   login_required: "登录状态不可用。请到设置页重新登录并验证，再恢复监控。",
-  verification_required: "闲鱼要求安全验证，本次监控已暂停。请到设置页完成登录验证后恢复。",
+  verification_required: "检测到可能的闲鱼安全验证，监控已暂停。请到设置页检查并验证登录后再恢复。",
+  verification_inconclusive: "发现疑似闲鱼安全验证，未能确认。监控已暂停，请到设置页人工检查后再恢复。",
   engine_not_configured: "监控引擎尚未配置完成，请完成本地引擎配置后恢复。",
   engine_version_unsupported: "采集引擎版本不兼容，需要检查本地引擎版本。",
   engine_timeout: "本轮采集超时，已保存的数据保留。可恢复原范围继续采集。",
@@ -72,11 +84,47 @@ export const monitorErrors: Record<string, string> = ui({
   engine_sync_failed: "数据同步未完成，源记录和已入库商品保留，请检查后恢复。",
   engine_save_failed: "采集记录保存失败，已入库商品保留，请检查本地存储。",
   engine_pipeline_failed: "采集处理未完成，已保存的数据保留，请检查后恢复。",
+  engine_search_failed: "本轮未取得可用的搜索结果，请查看采集日志。",
   engine_dependencies_missing: "采集环境缺少依赖，请修复本地引擎环境。",
   engine_timezone_missing: "采集环境缺少时区数据，请修复本地引擎环境。",
   engine_failed: "本轮采集未完成，已保存的数据保留，可查看运行记录。",
   cancelled: "本轮采集已中止，已保存的数据保留。",
 });
+function initialSearchTimedOut(monitor: Monitor): boolean {
+  return monitor.error_code === "engine_failed" && monitor.result?.coverage?.search_stop === "initial_response_timeout";
+}
+export function hasScheduledSearchRetry(monitor: Monitor): boolean {
+  return monitor.state === "waiting" && !!monitor.next_run_at && initialSearchTimedOut(monitor);
+}
+export function monitorErrorMessage(monitor: Monitor): string | undefined {
+  if (hasScheduledSearchRetry(monitor)) return t("首次搜索响应超时，将按原监控间隔自动重试一次。");
+  if (monitor.state === "needs_attention" && initialSearchTimedOut(monitor)) {
+    return t("首次搜索响应超时，监控已暂停，请查看采集日志。");
+  }
+  if (monitor.error_code === "verification_required" && monitor.result?.verification_evidence === "confirmed") {
+    return t("闲鱼要求安全验证，本次监控已暂停。请到设置页完成登录验证后恢复。");
+  }
+  return monitorErrors[monitor.error_code ?? ""];
+}
+const coverageLabels = ui({
+  complete: "本轮采集完成", empty: "本轮搜索无匹配商品",
+  partial: "本轮部分完成", failed: "本轮采集失败",
+});
+const searchStopLabels: Record<string, string> = ui({
+  initial_response_timeout: "等待首次搜索响应超时",
+  click_timeout: "点击下一页超时", response_timeout: "等待搜索响应超时",
+  invalid_response: "搜索响应无效", invalid_search_payload: "无法解析搜索结果", search_interrupted: "搜索中断",
+});
+export function monitorCoverageMessage(monitor: Monitor): string | undefined {
+  const coverage = monitor.result.coverage;
+  if (!coverage || !coverageLabels[coverage.state]) return undefined;
+  const parts = [coverageLabels[coverage.state],
+    t("已读取 {0} 页，设置上限 {1} 页", [coverage.pages_completed, coverage.pages_requested])];
+  const reason = searchStopLabels[coverage.search_stop ?? ""];
+  if (coverage.first_failed_page && reason) parts.push(t("第 {0} 页：{1}", [coverage.first_failed_page, reason]));
+  if (coverage.detail_failed) parts.push(t("商品详情 {0}/{1} 件未完成", [coverage.detail_failed, coverage.detail_attempted]));
+  return parts.join(" · ");
+}
 export const monitorPhases: Record<string, string> = ui({
   bootstrap: "准备采集", timezone_check: "检查采集环境", engine_import: "加载采集引擎",
   collecting: "正在采集", completed: "采集程序已返回",

@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 import threading
 import time
 
@@ -53,7 +54,9 @@ def test_additive_migration_preserves_existing_monitor_scope(tmp_path):
     import sqlite3
     from shopping_agent.db import SCHEMA, initialize
     config = AppConfig(database_path=tmp_path / "legacy.sqlite")
-    old_schema = SCHEMA.replace("  collect_seller_profiles INTEGER NOT NULL DEFAULT 0,\n", "").replace("  seller_json TEXT NOT NULL DEFAULT '{}',\n", "")
+    old_schema = (SCHEMA.replace("  collect_seller_profiles INTEGER NOT NULL DEFAULT 0,\n", "")
+                  .replace("  initial_search_retry_used INTEGER NOT NULL DEFAULT 0 CHECK(initial_search_retry_used IN (0,1)),\n", "")
+                  .replace("  seller_json TEXT NOT NULL DEFAULT '{}',\n", ""))
     with sqlite3.connect(config.database_path) as conn:
         conn.executescript(old_schema)
         task_id = create_research_task(conn, "手柄", "NS2 Pro", "上海")
@@ -63,6 +66,7 @@ def test_additive_migration_preserves_existing_monitor_scope(tmp_path):
     row = MonitorStore(config).list(task_id)[0]
     assert row["state"] == "paused" and row["collect_seller_profiles"] is False
     with connect(config.database_path) as conn:
+        assert conn.execute("SELECT initial_search_retry_used FROM monitors").fetchone()[0] == 0
         assert "seller_json" in {r["name"] for r in conn.execute("PRAGMA table_info(monitor_import_records)")}
 
 
@@ -104,6 +108,107 @@ def test_wait_interval_and_round_budget_survive_recreation(store):
     assert result["state"] == "stopped" and result["imported"] == 7
     with pytest.raises(MonitorError):
         fresh.control(store.task_id, monitor["id"], "resume")
+
+
+@pytest.fixture
+def initial_search_timeout():
+    return dict(error_code="engine_failed", sync_pending=False, imported=0, search_cards={"imported": 0},
+                price_observations={"imported": 0}, collection={"raw_saved": 0},
+                coverage=dict(state="failed", pages_completed=0, detail_attempted=0,
+                              first_failed_page=1, search_stop="initial_response_timeout"))
+
+
+def test_initial_search_timeout_has_one_durable_retry_at_the_original_interval(store, initial_search_timeout):
+    now = datetime(2026, 11, 21, tzinfo=timezone.utc)
+    clock = lambda: now
+    monitor_store = MonitorStore(store.config, clock=clock)
+    monitor = monitor_store.create(store.task_id, keyword="手柄", interval_seconds=1800, confirmed=True)
+    first = monitor_store.claim_due()
+    monitor_store.finish(first["id"], initial_search_timeout)
+    # Recreate the store without simulating startup policy yet. The retry
+    # deadline and consumption must be visible to competing schedulers.
+    other = MonitorStore(store.config, clock=clock)
+    row, = other.list(store.task_id)
+    assert row["state"] == "waiting" and row["error_code"] == "engine_failed"
+    assert row["next_run_at"] == (now + timedelta(seconds=1800)).isoformat()
+    assert other.claim_due() is None
+    now += timedelta(seconds=1799)
+    assert other.claim_due() is None
+    now += timedelta(seconds=1)
+    retry = other.claim_due()
+    assert retry["round_id"] != first["round_id"] and retry["id"] == monitor["id"]
+    assert retry["error_code"] is None
+    assert monitor_store.claim_due() is None
+    other.finish(retry["id"], initial_search_timeout)
+    monitor_store.finish(retry["id"], initial_search_timeout)
+    row, = monitor_store.list(store.task_id)
+    assert row["state"] == "needs_attention" and row["next_run_at"] is None and row["rounds"] == 2
+    now += timedelta(hours=1)
+    assert other.claim_due() is None
+
+
+def test_restart_pauses_scheduled_retry_and_manual_resume_does_not_replenish_it(store, initial_search_timeout):
+    monitor = create(store)
+    store.finish(store.claim_due()["id"], initial_search_timeout)
+    restarted = MonitorStore(store.config)
+    restarted.recover_interrupted()
+    row, = restarted.list(store.task_id)
+    assert row["state"] == "paused" and row["next_run_at"] is None
+    assert restarted.claim_due() is None
+    restarted.control(store.task_id, monitor["id"], "resume")
+    restarted.finish(restarted.claim_due()["id"], initial_search_timeout)
+    row, = restarted.list(store.task_id)
+    assert row["state"] == "needs_attention" and row["rounds"] == 2 and row["next_run_at"] is None
+
+
+def test_success_replenishes_initial_search_retry(store, initial_search_timeout):
+    now = datetime(2026, 11, 21, tzinfo=timezone.utc)
+    store.clock = lambda: now
+    create(store)
+    store.finish(store.claim_due()["id"], initial_search_timeout)
+    now += timedelta(minutes=30)
+    store.finish(store.claim_due()["id"], dict(imported=0, error_code=None))
+    now += timedelta(minutes=30)
+    store.finish(store.claim_due()["id"], initial_search_timeout)
+    row, = store.list(store.task_id)
+    assert row["state"] == "waiting" and row["next_run_at"] == (now + timedelta(minutes=30)).isoformat()
+
+
+@pytest.mark.parametrize("changes", [
+    {"error_code": "verification_required"}, {"error_code": "verification_inconclusive"}, {"error_code": "login_required"},
+    {"error_code": "engine_timeout"}, {"error_code": "engine_save_failed"}, {"error_code": "engine_sync_failed"},
+    {"sync_pending": True}, {"imported": 1}, {"search_cards": {"imported": 1}}, {"price_observations": {"imported": 1}},
+    {"collection": {"raw_saved": 1}}, {"coverage": {}},
+    {"failure_guard": {"paused_until": "2026-12-01T00:00:00+00:00"}},
+])
+def test_retry_excludes_safety_failures_unsettled_data_and_untyped_errors(store, initial_search_timeout, changes):
+    monitor = create(store)
+    store.finish(store.claim_due()["id"], {**initial_search_timeout, **changes})
+    row, = store.list(store.task_id)
+    assert row["state"] == "needs_attention" and row["next_run_at"] is None
+    assert row["error_code"] == changes.get("error_code", "engine_failed")
+
+
+@pytest.mark.parametrize("constraint,expected", [
+    ("once", "needs_attention"), ("pause", "paused"), ("latch", "needs_attention"), ("latch_after", "paused"),
+])
+def test_retry_respects_existing_authorization_and_controls(store, initial_search_timeout, constraint, expected):
+    from shopping_agent.browser.auth_guard import require_manual
+    monitor = create(store, max_rounds=1 if constraint == "once" else 5)
+    store.claim_due()
+    if constraint == "pause":
+        store.control(store.task_id, monitor["id"], "pause")
+    if constraint == "latch":
+        with store.transaction() as conn:
+            require_manual(conn, reason="verification_inconclusive", source="monitor_result")
+    store.finish(monitor["id"], initial_search_timeout)
+    if constraint == "latch_after":
+        assert store.list(store.task_id)[0]["state"] == "waiting"
+        with store.transaction() as conn:
+            require_manual(conn, reason="verification_inconclusive", source="monitor_result")
+        assert store.claim_due() is None
+    row, = store.list(store.task_id)
+    assert row["state"] == expected and row["next_run_at"] is None
 
 
 def test_search_card_stats_and_unique_pool_count_persist_without_becoming_detail_counts(store):
@@ -203,6 +308,68 @@ def test_restart_pauses_active_and_waiting_authorizations(store):
     assert store.claim_due() is None
 
 
+@pytest.mark.parametrize(("evidence", "reason"), [
+    ("suspected", "verification_inconclusive"),
+    ("inconclusive", "verification_inconclusive"),
+    ("confirmed", "verification_required"),
+    ("strong_log", "verification_required"),
+    ("outcome_only", "verification_required"),
+    ("stale", None),
+    ("corrupt", None),
+    ("settled", None),
+])
+def test_restart_recovers_only_the_unsettled_rounds_safety_evidence(store, evidence, reason):
+    import json
+    from shopping_agent.goofish_status import WorkerStatus
+    from shopping_agent.monitor_logs import monitor_directory
+
+    auth = BrowserJobStore(store.config)
+    auth.set_auth("verified")
+    monitor = create(store)
+    claimed = store.claim_due()
+    directory = monitor_directory(store.config, monitor["id"])
+    directory.mkdir(parents=True)
+    status = WorkerStatus(directory)
+    status.round_id = "a" * 32 if evidence == "stale" else claimed["round_id"]
+    confirmed = "verification_required"
+    if evidence == "corrupt":
+        (directory / "status.json").write_text("{", encoding="utf-8")
+        (directory / "outcome.json").write_text("{", encoding="utf-8")
+    elif evidence == "outcome_only":
+        summary = {"round_id": claimed["round_id"], "error_code": confirmed}
+        (directory / "outcome.json").write_text(json.dumps({"error_code": confirmed, "safety_stop": summary}), encoding="utf-8")
+    elif evidence in {"suspected", "strong_log"}:
+        status.update("collecting", verification_state="SUSPECTED")
+        if evidence == "strong_log":
+            (directory / "logs").mkdir()
+            event = {"event": "collection_safety_stop", "round_id": status.round_id, "error_code": confirmed}
+            (directory / "logs" / f"safety-stop-{status.round_id}-{confirmed}.json").write_text(json.dumps(event), encoding="utf-8")
+    else:
+        status.update("completed", "verification_inconclusive" if evidence == "inconclusive" else confirmed)
+    if evidence == "settled":
+        store.finish(monitor["id"], dict(imported=0, error_code=None))
+
+    fresh = MonitorStore(store.config)
+    fresh.recover_interrupted()
+    auth.recover_interrupted()  # The real startup order must retain verified auth for a safety lock.
+    recovered = fresh.list(store.task_id)[0]
+    assert recovered["next_run_at"] is None
+    assert recovered["error_code"] == (reason or "service_restarted")
+    assert recovered["state"] == ("needs_attention" if reason else "paused")
+    assert fresh.claim_due() is None
+    assert auth.status()["auth_status"] == ("verified" if reason else "unknown")
+    assert auth.status()["manual_requirement"]["required"] is bool(reason)
+    if reason:
+        with pytest.raises(MonitorError, match="安全限制"):
+            fresh.control(store.task_id, monitor["id"], "resume")
+    with connect(store.config.database_path) as conn:
+        assert conn.execute("SELECT count(*) FROM monitor_inflight_rounds").fetchone()[0] == 0
+        revision = conn.execute("SELECT revision FROM browser_auth_guard").fetchone()[0]
+    fresh.recover_interrupted()
+    with connect(store.config.database_path) as conn:
+        assert conn.execute("SELECT revision FROM browser_auth_guard").fetchone()[0] == revision
+
+
 class BlockingEngine:
     def __init__(self):
         self.started = threading.Event()
@@ -222,6 +389,36 @@ def wait_for(predicate):
             return
         time.sleep(.02)
     pytest.fail("Condition not reached")
+
+
+def test_coordinator_runs_only_one_delayed_retry(store, initial_search_timeout):
+    now = datetime(2026, 11, 21, tzinfo=timezone.utc)
+    store.clock = lambda: now
+    create(store)
+
+    class Engine:
+        def __init__(self):
+            self.rounds = []
+
+        def run(self, monitor, stop):
+            self.rounds.append(monitor["round_id"])
+            return initial_search_timeout
+
+    engine = Engine()
+    coordinator = MonitorCoordinator(store, engine, poll_interval=.01)
+    coordinator.start()
+    try:
+        wait_for(lambda: store.list(store.task_id)[0]["state"] == "waiting"
+                 and store.list(store.task_id)[0]["rounds"] == 1)
+        assert len(engine.rounds) == 1
+        now += timedelta(minutes=30)
+        wait_for(lambda: store.list(store.task_id)[0]["state"] == "needs_attention")
+        assert len(set(engine.rounds)) == len(engine.rounds) == 2
+        now += timedelta(hours=1)
+        assert store.claim_due() is None
+        assert store.list(store.task_id)[0]["next_run_at"] is None
+    finally:
+        coordinator.shutdown()
 
 
 def test_coordinator_pause_cancels_worker_and_keeps_saved_results(store):

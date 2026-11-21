@@ -1,12 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { MonitorWorkspace, useMonitors } from "./MonitorWorkspace";
 import type { Monitor } from "../../api/monitorClient";
+import { setLocale } from "../../i18n";
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); setLocale("zh-CN"); });
 const monitor: Monitor = { id: 1, task_id: 8, keyword: "NS2 Pro", max_pages: 10, max_items: 100,
   max_rounds: 24, interval_seconds: 1800, collect_seller_profiles: false, rounds: 1, imported: 2,
   state: "paused", desired_state: null, error_code: "service_restarted", next_run_at: null, updated_at: "now",
@@ -87,6 +88,36 @@ it("retains live numbers while stopping and explains incomplete sync and diagnos
   expect(within(card).getByText(/还有记录待同步/)).toBeVisible();
   await userEvent.click(within(card).getByRole("button", { name: "查看运行记录" }));
   expect(await within(card).findByText(/本轮采集超时/)).toBeVisible();
+});
+
+it("shows partial collection coverage and the failed page in both languages", async () => {
+  mock([{ ...monitor, state: "waiting", error_code: null, result: { ...monitor.result, coverage: {
+    state: "partial", pages_requested: 3, pages_completed: 1, first_failed_page: 2,
+    search_stop: "response_timeout", detail_attempted: 3, detail_failed: 1,
+  } } }]);
+  mount();
+  expect(await screen.findByText("本轮部分完成 · 已读取 1 页，设置上限 3 页 · 第 2 页：等待搜索响应超时 · 商品详情 1/3 件未完成")).toBeVisible();
+  act(() => setLocale("en"));
+  expect(screen.getByText("Round partially complete · 1 search pages read, up to 3 configured · Page 2: Search response timed out · 1 of 3 listing details incomplete")).toBeVisible();
+});
+
+it("shows a scheduled initial search retry separately from a timeout that needs attention", async () => {
+  const timedOut: Monitor = { ...monitor, error_code: "engine_failed", result: { coverage: {
+    state: "failed", pages_requested: 3, pages_completed: 0, first_failed_page: 1,
+    search_stop: "initial_response_timeout", detail_attempted: 0, detail_failed: 0,
+  } } };
+  mock([
+    { ...timedOut, state: "waiting", next_run_at: "2026-11-21T09:30:00Z" },
+    { ...timedOut, id: 2, state: "needs_attention" },
+  ]);
+  mount();
+  const scheduled = await screen.findByRole("article", { name: "监控 NS2 Pro #1" });
+  const paused = screen.getByRole("article", { name: "监控 NS2 Pro #2" });
+  expect(within(scheduled).getByText("等待自动重试")).toBeVisible();
+  expect(within(paused).getByText("采集需要处理")).toBeVisible();
+  act(() => setLocale("en"));
+  expect(within(scheduled).getByText("Waiting for automatic retry")).toBeVisible();
+  expect(within(paused).getByText("The initial search response timed out. Monitoring is paused. Check the collection log.")).toBeVisible();
 });
 
 it("continues a stopped monitor only on click without creating another scope", async () => {

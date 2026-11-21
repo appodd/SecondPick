@@ -47,9 +47,24 @@ class PlaywrightTimeoutError(Exception): pass
 def _is_login_url(url): return "passport.goofish.com" in url
 async def random_sleep(low, high): pass
 
+class DiagnosticFrame:
+    url = "https://captcha.goofish.com/fixture"
+    name = "captcha-fixture"
+    def __init__(self, parent):
+        self.parent_frame = parent
+    async def frame_element(self):
+        return self
+    async def bounding_box(self):
+        return {"width": 100, "height": 100}
+    async def is_visible(self):
+        return True
+    async def evaluate(self, script):
+        return {"ready": True, "readyState": "complete", "marker": False, "prompt": False, "control": False}
+
 class DetailPage:
     def __init__(self, keyword, number):
         self.keyword, self.number, self.url = keyword, number, "about:blank"
+        self.frames = [DiagnosticFrame(self)] if keyword == "dialog-detail" and number == 101 else []
     def expect_response(self, *args, **kwargs): return self
     async def __aenter__(self): return self
     async def __aexit__(self, *args): pass
@@ -145,6 +160,7 @@ async def scrape_xianyu(task, debug_limit):
         await asyncio.sleep(30)
     await send_ntfy_notification({}, "should be disabled")
     if task["keyword"] == "login":
+        _shopping_monitor_control_failure("login_required")
         await _notify_task_failure(task, "Login required private-cookie", cookie_path=task["account_state_file"])
     else:
         FAILURE_GUARD.record_success(task["task_name"])
@@ -168,6 +184,11 @@ def test_standalone_worker_collects_without_models_or_notifications_then_imports
     value, monitor = engine
     result = value.run(monitor, threading.Event())
     assert result["error_code"] is None and result["imported"] == 3
+    outcome = next(value.config.monitor_engine.work_dir.glob("*/monitor-1/outcome.json"))
+    worker_result = json.loads(outcome.read_bytes())
+    assert outcome.stat().st_size < 4096 and worker_result["worker_phase"] == "completed"
+    assert result["collection"] == worker_result["collection"]
+    assert result["collection"]["raw_saved"] == 3 and result["collection"]["seller_profile_failures"] == 0
     assert result["search_cards"]["imported"] == 3
     assert build_candidate_index(value.config, task_id=monitor["task_id"])["deduplicated_count"] == 3
     # Repeated round deduplicates before submitting jobs and again on import.
@@ -199,23 +220,197 @@ def test_worker_collects_search_pool_beyond_detail_limit_without_extra_detail_wo
     assert not list(value.config.monitor_engine.work_dir.glob("*/monitor-1/seller-calls"))
 
 
+@pytest.mark.parametrize(("case", "keyword", "coverage", "error", "cards", "products"), [
+    ("last_page", "NS2 Pro", ("complete", 1, 3, 0, None), None, 3, 3),
+    ("empty", "NS2 Pro", ("empty", 1, 0, 0, None), None, 0, 0),
+    ("malformed", "NS2 Pro", ("failed", 0, 0, 0, (1, "invalid_search_payload")), "engine_search_failed", 0, 0),
+    ("invalid_response", "NS2 Pro", ("failed", 0, 0, 0, (1, "invalid_response")), "engine_search_failed", 0, 0),
+    ("save_failed", "NS2 Pro", ("partial", 0, 0, 0, None), "engine_failed", 3, 0),
+    ("status_write_failed", "NS2 Pro", ("complete", 1, 3, 0, None), None, 3, 3),
+    ("timeout", "NS2 Pro", ("partial", 1, 3, 0, (2, "response_timeout")), None, 3, 3),
+    ("initial_response_timeout", "NS2 Pro", ("failed", 0, 0, 0, (1, "initial_response_timeout")), "engine_failed", 0, 0),
+    ("initial_value_timeout", "NS2 Pro", ("failed", 0, 0, 0, (1, "initial_response_timeout")), "engine_failed", 0, 0),
+    ("initial_navigation_timeout", "NS2 Pro", ("failed", 0, 0, 0, None), "engine_failed", 0, 0),
+    ("initial_ui_timeout", "NS2 Pro", ("failed", 0, 0, 0, None), "engine_failed", 0, 0),
+    ("initial_risk_timeout", "NS2 Pro", ("failed", 0, 0, 0, (1, "initial_response_timeout")), "verification_required", 0, 0),
+    ("interrupted", "NS2 Pro", ("partial", 1, 0, 0, (1, "search_interrupted")), None, 3, 0),
+    ("last_page", "timeout-detail", ("partial", 1, 3, 1, None), None, 3, 2),
+    ("last_page", "dialog-detail", ("partial", 1, 2, 0, None), "verification_inconclusive", 3, 1),
+    ("last_page", "risk-detail", ("partial", 1, 2, 0, None), "verification_required", 3, 1),
+])
+def test_worker_propagates_search_coverage_and_keeps_saved_evidence(engine, case, keyword, coverage, error, cards, products):
+    from shopping_agent.monitoring import MonitorStore
+    value, monitor = engine
+    source = value.config.monitor_engine.root / "src" / "scraper.py"
+    original = source.read_text(encoding="utf-8")
+    helpers = '''
+class SearchResponse:
+    ok = scenario != "invalid_response"
+
+    def __init__(self, items):
+        self.items = items
+
+    async def json(self):
+        if scenario == "malformed":
+            return {"ret": ["SUCCESS"], "data": {}}
+        return {"ret": ["SUCCESS::fixture"], "data": {"resultList": self.items}}
+
+class SearchPage:
+    url = "https://www.goofish.com/search"
+
+    def __init__(self, items):
+        self.items = items
+
+    def expect_response(self, *args, **kwargs):
+        return self
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        if scenario == "initial_response_timeout":
+            raise PlaywrightTimeoutError()
+
+    async def goto(self, url):
+        if scenario == "initial_navigation_timeout":
+            raise PlaywrightTimeoutError()
+
+    @property
+    def value(self):
+        async def response():
+            if scenario == "initial_risk_timeout":
+                _shopping_monitor_control_failure("verification_required", business_code="FAIL_SYS_USER_VALIDATE")
+            if scenario in {"initial_value_timeout", "initial_risk_timeout"}:
+                raise PlaywrightTimeoutError()
+            return SearchResponse(self.items)
+        return response()
+
+async def _parse_search_results_json(data, source):
+    return data.get("data", {}).get("resultList", [])
+
+async def advance_search_page(*, page, page_num):
+    return SimpleNamespace(advanced=False,
+        stop_reason="response_timeout" if scenario == "timeout" else "no_next_button")
+'''
+    search = '''
+    max_pages = task["max_pages"]
+    historical_snapshots = []
+    items = [] if scenario == "empty" else [
+        {"商品ID": str(n), "商品标题": "手柄", "当前售价": price,
+         "商品链接": "https://www.goofish.com/item?id=" + str(n)}
+        for n in range(100, 100 + debug_limit)
+    ]
+    page = SearchPage(items)
+    async with page.expect_response(lambda response: True, timeout=30000) as initial_response_info:
+        await page.goto("synthetic")
+    initial_response = await initial_response_info.value
+    if scenario == "initial_ui_timeout":
+        raise PlaywrightTimeoutError()
+    current_response = initial_response
+    for page_num in range(1, max_pages + 1):
+        if page_num > 1:
+            page_advance_result = await advance_search_page(page=None, page_num=page_num)
+            if not page_advance_result.advanced:
+                break
+            current_response = page_advance_result.response
+        if not (current_response and current_response.ok):
+            break
+        basic_items = await _parse_search_results_json(await current_response.json(), "synthetic search")
+        if not basic_items:
+            break
+        historical_snapshots.extend(record_market_snapshots(keyword=task["keyword"], task_name=task["task_name"],
+            run_id="one-round", items=basic_items))
+        if scenario == "interrupted":
+            return  # Simulates the pinned engine returning after TargetClosedError.
+    if not historical_snapshots:
+        return
+'''
+    start = original.index('    record_market_snapshots(keyword=task["keyword"]')
+    end = original.index('    if task["keyword"] == "prices-only":')
+    fixture_source = original[:start] + search + original[end:] + helpers
+    if case == "save_failed":  # The wrapper writes cards before calling the native price recorder.
+        fixture_source = fixture_source.replace('Path("native-prices-saved").write_text("saved")',
+                                                'raise OSError("synthetic native recording failure")')
+    if case == "status_write_failed":
+        fixture_source += '''
+from goofish_status import WorkerStatus
+write_status = WorkerStatus.update
+
+def fail_first_completed_write(self, phase, *args, **kwargs):
+    if phase == "completed" and self.phase != "completed":
+        self.phase = phase
+        raise PermissionError("synthetic status replacement conflict")
+    return write_status(self, phase, *args, **kwargs)
+
+WorkerStatus.update = fail_first_completed_write
+'''
+    source.write_text(f"scenario = {case!r}\n" + fixture_source, encoding="utf-8")
+    store = MonitorStore(value.config)
+    store.create(monitor["task_id"], keyword=keyword, max_pages=3, max_items=3, confirmed=True)
+    claimed = store.claim_due()
+    result = value.run(claimed, threading.Event())
+    state, pages, attempted, failed, first_failure = coverage
+    expected = dict(state=state, pages_requested=3, pages_completed=pages,
+                    detail_attempted=attempted, detail_failed=failed)
+    if first_failure:
+        expected["first_failed_page"], expected["search_stop"] = first_failure
+    assert result["error_code"] == error
+    assert result["coverage"] == expected
+    assert result["search_cards"]["imported"] == cards
+    assert result["price_observations"]["imported"] == (0 if case == "save_failed" else cards)
+    assert result["collection"]["raw_saved"] == result["imported"] == products
+    assert not result["sync_pending"]
+    store.finish(claimed["id"], result)
+    settled, = store.list(monitor["task_id"])
+    assert settled["result"]["coverage"] == expected
+    scheduled = not error or case in {"initial_response_timeout", "initial_value_timeout"}
+    assert settled["state"] == ("waiting" if scheduled else "needs_attention")
+    assert bool(settled["next_run_at"]) is scheduled
+    output = next(value.config.monitor_engine.work_dir.glob("*/monitor-1/outcome.json"))
+    worker_coverage = {**expected, "state": "failed"} if case == "save_failed" else expected
+    assert json.loads(output.read_bytes())["coverage"] == worker_coverage
+    assert output.stat().st_size < 4096
+
+
 @pytest.mark.parametrize("keyword,code", [("risk-detail", "verification_required"),
     ("risk-close", "verification_required"),
-    ("dialog-detail", "verification_required"), ("login-detail", "login_required"),
+    ("dialog-detail", "verification_inconclusive"), ("login-detail", "login_required"),
     ("login-timeout", "login_required")])
 def test_detail_control_failure_preserves_pool_and_requires_explicit_resume(engine, keyword, code):
     from shopping_agent.monitoring import MonitorStore
     value, monitor = engine
+    from shopping_agent.browser_jobs import BrowserJobStore
+    auth = BrowserJobStore(value.config)
+    auth.set_auth("verified")
+    before = auth.status()["session_check"]["verified_at"]
     store = MonitorStore(value.config)
     created = store.create(monitor["task_id"], keyword=keyword, max_pages=3, max_items=3, max_rounds=3, confirmed=True)
     claimed = store.claim_due()
     assert claimed["id"] == created["id"] == monitor["id"]
     result = value.run(claimed, threading.Event())
     assert result["error_code"] == code
+    if keyword in {"risk-detail", "risk-close", "dialog-detail"}:
+        assert result["verification_evidence"] == ("inconclusive" if keyword == "dialog-detail" else "confirmed")
     assert result["imported"] == 1 and result["search_cards"]["imported"] == 3
     assert result["candidate_pool_count"] == 3
     assert result["failure_guard"]["consecutive_failures"] == 1
     directory = next(value.config.monitor_engine.work_dir.glob("*/monitor-1"))
+    if code in {"verification_required", "verification_inconclusive"}:
+        outcome_path = directory / "outcome.json"
+        outcome = json.loads(outcome_path.read_bytes())
+        stop = json.loads(next((directory / "logs").glob("safety-stop-*.json")).read_bytes())
+        assert outcome_path.stat().st_size < 4096
+        assert outcome["worker_phase"] == "completed"
+        assert outcome["collection"]["raw_saved"] == result["collection"]["raw_saved"] == 1
+        assert "frame_diagnostics" not in outcome["safety_stop"]
+        assert "request_denials" not in outcome["safety_stop"] and "request_denials" in stop
+        if keyword == "dialog-detail":
+            assert outcome["safety_stop"]["verification_state"] == "INCONCLUSIVE"
+            assert result["verification_observation"] == "frame_no_marker"
+            trace = stop["frame_diagnostics"]
+            assert next(event for event in trace["events"] if event["id"] == trace["decisive_sample_id"])["outcome"] == "frame_no_marker"
+        else:
+            assert outcome["safety_stop"]["verification_state"] == "CONFIRMED"
     assert (directory / "detail-visits").read_text().splitlines() == ["100", "101"]
     assert (directory / "detail-closed").read_text().splitlines() == ["100", "101"]
     assert not (directory / "next-page-visited").exists()
@@ -223,7 +418,7 @@ def test_detail_control_failure_preserves_pool_and_requires_explicit_resume(engi
     current = store.list(monitor["task_id"])[0]
     assert current["state"] == "needs_attention" and current["error_code"] == code
     assert current["imported"] == 1 and store.claim_due() is None
-    if code == 'verification_required':
+    if code in {'verification_required', 'verification_inconclusive'}:
         from shopping_agent.monitoring import MonitorError
         from shopping_agent.browser_jobs import BrowserJobStore
         from shopping_agent.browser.monitor_auth import read_monitor_login, credential_fingerprint
@@ -231,7 +426,7 @@ def test_detail_control_failure_preserves_pool_and_requires_explicit_resume(engi
             store.control(monitor['task_id'], created['id'], 'resume')
         # Synthetic external-state installation: emulate an explicit verified
         # manual handoff with newly saved cookies, never a generic auth setter.
-        auth = BrowserJobStore(value.config)
+        assert auth.status()["auth_status"] == "verified" and auth.status()["session_check"]["verified_at"] == before
         job = auth.create_login(); auth.claim(job['id']); auth.update(job['id'], stage='verifying_login')
         revision = auth.manual_guard_revision()
         state_path = value.config.monitor_engine.state_file
@@ -315,6 +510,8 @@ def async_playwright(): return Manager()
     assert event["business_code"] == "FAIL_SYS_USER_VALIDATE" and event["http_status"] == 200
     assert event["request_sequence"] == 1 and event["request_kind"].startswith("seller_")
     assert event["request_admissions_at_latch"] == 1 and event["requests_denied_after_latch"] == 1
+    assert list(event["request_denials"]["after_terminal"].values()) == [
+        {"attempts": 1, "aborted": 1, "abort_failed": 0, "abort_cancelled": 0}]
     assert "private text" not in json.dumps(event)
 
 
@@ -363,20 +560,159 @@ FailureGuard._save = failed_save
     assert build_candidate_index(value.config, task_id=monitor["task_id"])["deduplicated_count"] == 3
 
 
-@pytest.mark.parametrize("auxiliary", ["engine_timeout", "engine_sync_failed"])
-def test_latched_worker_status_survives_parent_process_failure(engine, monkeypatch, auxiliary):
+@pytest.mark.parametrize("auxiliary", ["engine_timeout", "engine_sync_failed", "truncated_outcome"])
+@pytest.mark.parametrize("pending", [False, True])
+def test_latched_worker_status_survives_parent_process_failure(engine, monkeypatch, auxiliary, pending):
     import shopping_agent.monitor_engine as module
+    from shopping_agent.goofish_pipeline import EvidenceJournal
     from shopping_agent.goofish_status import WorkerStatus
+    from shopping_agent.monitoring import MonitorStore
     value, monitor = engine
+    store = MonitorStore(value.config)
+    store.create(monitor["task_id"], keyword=monitor["keyword"], confirmed=True)
+    claimed = store.claim_due()
 
     def fail(*args, cwd, **kwargs):
         status = WorkerStatus(cwd)
-        status.round_id = json.loads((cwd / "job.json").read_text())["round_id"]
-        status.update("collecting", "verification_required")
-        raise EngineError(auxiliary)
+        job = json.loads((cwd / "job.json").read_text())
+        assert job["round_id"] == claimed["round_id"]
+        status.round_id = job["round_id"]
+        record = {"任务名称": job["source_task"], "搜索关键字": job["keyword"],
+                  "爬取时间": "2026-10-22T00:00:00+00:00",
+                  "商品信息": {"商品ID": "8477", "商品链接": "https://www.goofish.com/item?id=8477",
+                               "商品标题": "Synthetic item", "当前售价": "100"}}
+        EvidenceJournal(cwd / "products.jsonl").append(record, "card")
+        EvidenceJournal(cwd / "cards.jsonl").append(record, "search_card", round_id=status.round_id)
+        if pending:
+            status.update("collecting", verification_state="SUSPECTED")
+        else:
+            status.update("collecting", "verification_required")
+        if auxiliary == "truncated_outcome":
+            (cwd / "outcome.json").write_text('{"error_code":', encoding="utf-8")
+        else:
+            raise EngineError(auxiliary)
 
     monkeypatch.setattr(module, "run_process", fail)
-    assert value.run(monitor, threading.Event())["error_code"] == "verification_required"
+    expected = "verification_inconclusive" if pending else "verification_required"
+    result = value.run(claimed, threading.Event())
+    assert result["error_code"] == expected
+    assert result["imported"] == 1 and result["search_cards"]["imported"] == 1
+    if pending:
+        assert result["verification_observation"] == "worker_interrupted"
+    store.finish(claimed["id"], result)
+    stopped = store.list(monitor["task_id"])[0]
+    assert stopped["state"] == "needs_attention" and stopped["next_run_at"] is None
+    from shopping_agent.browser_jobs import BrowserJobStore
+    assert BrowserJobStore(value.config).status()["manual_requirement"]["required"]
+
+
+@pytest.mark.parametrize("case,expected", [
+    ("confirmed", "verification_required"),
+    ("inconclusive", "verification_inconclusive"),
+    ("pending_status", "verification_required"),
+    ("weaker_outcome", "verification_required"),
+    ("nominal_outcome", "verification_required"),
+    ("invalid_outcome", "verification_required"),
+    ("wrong_round", "engine_timeout"),
+    ("old_file", "engine_timeout"),
+    ("wrong_event", "engine_timeout"),
+    ("wrong_code", "engine_timeout"),
+    ("wrong_state", "engine_timeout"),
+    ("malformed_event", "engine_timeout"),
+    ("oversized_event", "engine_timeout"),
+])
+def test_same_round_safety_event_survives_settlement_and_prevents_other_claims(engine, monkeypatch, case, expected):
+    import shopping_agent.monitor_engine as module
+    from shopping_agent.browser_jobs import BrowserJobStore
+    from shopping_agent.goofish_pipeline import EvidenceJournal
+    from shopping_agent.goofish_status import WorkerStatus
+    from shopping_agent.monitoring import MonitorStore
+
+    value, monitor = engine
+    auth = BrowserJobStore(value.config)
+    auth.set_auth("verified")
+    store = MonitorStore(value.config)
+    current = store.create(monitor["task_id"], keyword=monitor["keyword"], confirmed=True)
+    waiting = store.create(monitor["task_id"], keyword="another scope", confirmed=True)
+    claim = store.claim_due()
+    assert claim["id"] == current["id"]
+    round_id = claim["round_id"]
+
+    def simulate(*args, cwd, **kwargs):
+        job = json.loads((cwd / "job.json").read_bytes())
+        assert job["round_id"] == round_id
+        record = {"任务名称": job["source_task"], "搜索关键字": job["keyword"],
+                  "爬取时间": "2026-10-22T00:00:00+00:00",
+                  "商品信息": {"商品ID": "4877", "商品链接": "https://www.goofish.com/item?id=4877",
+                               "商品标题": "Synthetic listing", "当前售价": "100"}}
+        EvidenceJournal(cwd / "products.jsonl").append(record, "card")
+        EvidenceJournal(cwd / "cards.jsonl").append(record, "search_card", round_id=round_id)
+        EvidenceJournal(cwd / "prices.jsonl").write(dict(round_id=round_id, keyword=job["keyword"],
+            task_name=job["source_task"], run_id="one-search", snapshot_time="2026-10-22T00:00:00",
+            item_id="4877", title="Synthetic listing", price=100, price_display="100",
+            link="https://www.goofish.com/item?id=4877"))
+        code = "verification_inconclusive" if case == "inconclusive" else "verification_required"
+        event = dict(round_id=round_id, event="collection_safety_stop", error_code=code,
+                     verification_state="INCONCLUSIVE" if case == "inconclusive" else "CONFIRMED",
+                     observation_reason="frame_no_marker" if case == "inconclusive" else None)
+        old_round = "b" * 32 if round_id != "b" * 32 else "a" * 32
+        if case in {"wrong_round", "old_file"}:
+            event["round_id"] = old_round
+        if case == "wrong_event":
+            event["event"] = "unrelated_event"
+        if case == "wrong_code":
+            event["error_code"] = "engine_timeout"
+        if case == "wrong_state":
+            event["verification_state"] = "SUSPECTED"
+        log_dir = cwd / "logs"
+        log_dir.mkdir(exist_ok=True)
+        path = log_dir / f"safety-stop-{old_round if case == 'old_file' else round_id}-{code}.json"
+        payload = json.dumps(event)
+        if case == "oversized_event":
+            payload += " " * module.MAX_WORKER_OUTCOME_BYTES
+        path.write_text("{" if case == "malformed_event" else payload, encoding="utf-8")
+        if case == "pending_status":
+            status = WorkerStatus(cwd)
+            status.round_id = round_id
+            status.update("collecting", verification_state="SUSPECTED")
+        if case == "weaker_outcome":
+            (cwd / "outcome.json").write_text(json.dumps(dict(worker_phase="completed",
+                error_code="verification_inconclusive", safety_stop=dict(round_id=round_id,
+                    error_code="verification_inconclusive", verification_state="INCONCLUSIVE"))), encoding="utf-8")
+            return
+        if case == "nominal_outcome":
+            (cwd / "outcome.json").write_text('{"worker_phase":"completed","error_code":null}', encoding="utf-8")
+            return
+        if case == "invalid_outcome":
+            (cwd / "outcome.json").write_text("{", encoding="utf-8")
+            return
+        raise EngineError("engine_timeout")
+
+    monkeypatch.setattr(module, "run_process", simulate)
+    result = value.run(claim, threading.Event())
+    assert result["error_code"] == expected
+    assert result["imported"] == result["search_cards"]["imported"] == result["price_observations"]["imported"] == 1
+    assert result["sync_pending"] is False
+    safety = expected != "engine_timeout"
+    assert module.interrupted_verification(value.config, current["id"], round_id) == (expected if safety else None)
+    if safety:
+        assert result["verification_evidence"] == ("confirmed" if case != "inconclusive" else "inconclusive")
+    if case == "inconclusive":
+        assert result["verification_observation"] == "frame_no_marker"
+    store.finish(current["id"], result)
+    auth_state = auth.status()
+    store.finish(current["id"], result)  # Replaying settlement does not advance the latch or double-count evidence.
+    assert auth.status()["manual_requirement"] == auth_state["manual_requirement"]
+    assert auth_state["auth_status"] == "verified"
+    assert auth_state["manual_requirement"]["required"] is safety
+    if safety:
+        assert auth_state["manual_requirement"]["reason"] == expected
+    rows = {row["id"]: row for row in store.list(monitor["task_id"])}
+    settled = rows[current["id"]]
+    assert settled["imported"] == settled["rounds"] == 1
+    assert settled["next_run_at"] is None and settled["state"] == "needs_attention"
+    assert rows[waiting["id"]]["state"] == ("paused" if safety else "waiting")
+    assert (store.claim_due() or {}).get("id") == (None if safety else waiting["id"])
 
 
 def test_changed_upstream_detail_contract_fails_before_collection(engine):
@@ -540,7 +876,11 @@ def test_blocked_credential_pipe_does_not_prevent_timeout_or_cleanup(tmp_path):
     assert not any(t.name == "monitor-credentials" and t.is_alive() for t in threading.enumerate())
 
 
-@pytest.mark.parametrize("payload", ['[]', 'x' * 4097, '{"error_code":"private-cookie"}'])
+@pytest.mark.parametrize("payload", [
+    None, "unreadable", '[]', 'not JSON', '{"error_code":', '{"error_code":"private-cookie"}',
+    '{"error_code":false}', '{"error_code":null,"worker_phase":"collecting"}', "oversized",
+], ids=["missing", "unreadable", "wrong-shape", "malformed", "truncated", "unknown-error",
+        "false-success", "incomplete-phase", "oversized-valid-json"])
 def test_invalid_outcome_does_not_drop_saved_evidence_or_echo_raw_errors(engine, monkeypatch, payload):
     import shopping_agent.monitor_engine as module
     value, monitor = engine
@@ -549,11 +889,97 @@ def test_invalid_outcome_does_not_drop_saved_evidence_or_echo_raw_errors(engine,
         record = {"任务名称": job["source_task"], "搜索关键字": job["keyword"],
                   "商品信息": {"商品ID": "123", "商品标题": "手柄", "商品链接": "https://www.goofish.com/item?id=123"}}
         (cwd / "products.jsonl").write_text(json.dumps(record) + "\n", encoding="utf-8")
-        (cwd / "outcome.json").write_text(payload, encoding="utf-8")
+        if payload is None:
+            return
+        outcome = cwd / "outcome.json"
+        if payload == "unreadable":
+            outcome.mkdir()  # Opening the result as a file raises OSError.
+        elif payload == "oversized":
+            outcome.write_text('{"error_code":null}' + " " * module.MAX_WORKER_OUTCOME_BYTES, encoding="utf-8")
+        else:
+            outcome.write_text(payload, encoding="utf-8")
     monkeypatch.setattr(module, "run_process", fake_process)
     result = value.run(monitor, threading.Event())
     assert result["error_code"] == "engine_failed" and result["imported"] == 1
     assert "private-cookie" not in json.dumps(result)
+
+
+@pytest.mark.parametrize("legacy", [True, False], ids=["legacy-4896-bytes", "compact-without-status-file"])
+def test_window_13_outcome_keeps_collection_and_safety_reason(engine, monkeypatch, legacy):
+    import shopping_agent.monitor_engine as module
+    from shopping_agent.browser_jobs import BrowserJobStore
+    from shopping_agent.goofish_status import WorkerStatus
+    from shopping_agent.monitoring import MonitorStore
+
+    value, monitor = engine
+    auth = BrowserJobStore(value.config)
+    auth.set_auth("verified")
+    store = MonitorStore(value.config)
+    store.create(monitor["task_id"], keyword=monitor["keyword"], confirmed=True)
+    claimed = store.claim_due()
+    collection = {"raw_saved": 1, "seller_records_saved": 0, "seller_profile_failures": 0}
+
+    def fake_process(*args, cwd, **kwargs):
+        job = json.loads((cwd / "job.json").read_text(encoding="utf-8"))
+        if legacy:
+            status = WorkerStatus(cwd)
+            status.round_id = job["round_id"]
+            status.update("completed", "verification_inconclusive")
+        record = {"任务名称": job["source_task"], "搜索关键字": job["keyword"],
+                  "商品信息": {"商品ID": "123", "商品标题": "Fixture", "商品链接": "https://www.goofish.com/item?id=123"}}
+        (cwd / "products.jsonl").write_text(json.dumps(record) + "\n", encoding="utf-8")
+        # Reconstruct the previous worker's inline trace from synthetic values.
+        events = [
+            {"id": index, "event": event, "elapsed_ms": elapsed, "frame_id": frame_id,
+             "parent_frame_id": 2, "origin_category": origin, "candidate_reason": hint}
+            for index, event, elapsed, frame_id, origin, hint in (
+                (1, "present_at_gate", 0, 1, "alicdn.com", "no_hint"),
+                (2, "present_at_gate", 0, 3, "other", "unsupported_origin"),
+                (3, "navigated", 32, 3, "goofish.com", "hint_match"),
+            )
+        ]
+        events += [
+            {"id": index, "event": "sample", "elapsed_ms": elapsed, "outcome": "frame_no_marker",
+             "stage": "document", "visible": True, "document_ready_state": "complete",
+             "prompt": False, "control": False, "frame_id": 3, "parent_frame_id": 2,
+             "origin_category": "goofish.com", "candidate_reason": "hint_match"}
+            for index, elapsed in enumerate((157, 344, 532, 703, 860, 1032, 1219, 1391, 1563, 1735, 1907), 4)
+        ]
+        stop = {
+            "round_id": job["round_id"], "event": "collection_safety_stop", "error_code": "verification_inconclusive",
+            "verification_state": "INCONCLUSIVE", "observation_reason": "frame_no_marker",
+            "signal": "verification_widget", "widget_selector": "div.baxia-dialog-mask",
+            "verification_frame_marker": False, "verification_prompt_visible": False, "verification_control_visible": False,
+            "observation_ms": 2000, "request_admissions_at_latch": 459, "requests_denied_after_latch": 28,
+            "frame_diagnostics": {"baseline": {"child_frames": 2, "candidates": 0}, "events": events,
+                                  "dropped_events": 0, "decisive_sample_id": 14},
+            "request_denials": {"observing": {"non_navigation": {
+                "attempts": 28, "aborted": 28, "abort_failed": 0, "abort_cancelled": 0}}},
+        }
+        outcome = {"error_code": stop["error_code"], "safety_stop": stop, "collection": collection,
+                   "failure_guard": {"consecutive_failures": 1, "paused_until": None}}
+        if legacy:
+            payload = json.dumps(outcome).encode()
+            assert 4096 < len(payload) <= 4896
+            (cwd / "outcome.json").write_bytes(payload.ljust(4896, b" "))
+        else:
+            outcome["worker_phase"] = "completed"
+            outcome["safety_stop"] = {k: stop[k] for k in (
+                "round_id", "error_code", "verification_state", "observation_reason")}
+            (cwd / "outcome.json").write_text(json.dumps(outcome), encoding="utf-8")
+
+    monkeypatch.setattr(module, "run_process", fake_process)
+    result = value.run(claimed, threading.Event())
+    assert result["error_code"] == "verification_inconclusive"
+    assert result["verification_observation"] == "frame_no_marker"
+    assert result["verification_evidence"] == "inconclusive"
+    assert result["worker_status"]["verification_state"] == "INCONCLUSIVE"
+    assert result["collection"] == collection and result["imported"] == 1 and not result["sync_pending"]
+    assert "frame_diagnostics" not in result
+    store.finish(claimed["id"], result)
+    stopped = store.list(monitor["task_id"])[0]
+    assert stopped["state"] == "needs_attention" and stopped["next_run_at"] is None
+    assert auth.status()["auth_status"] == "verified" and auth.status()["manual_requirement"]["required"]
 
 
 def test_worker_preserves_partial_products_and_returns_only_safe_failure_code(engine):
@@ -768,4 +1194,5 @@ def test_missing_timezone_is_reported_before_engine_import(tmp_path, monkeypatch
     monkeypatch.setattr(worker, "ZoneInfo", unavailable)
     monkeypatch.setattr(sys, "argv", ["goofish_worker", str(tmp_path / "nonexistent-engine"), str(directory)])
     worker.main()
-    assert json.loads((directory / "outcome.json").read_text()) == {"error_code": "engine_timezone_missing"}
+    assert json.loads((directory / "outcome.json").read_text()) == {
+        "error_code": "engine_timezone_missing", "worker_phase": "timezone_check"}

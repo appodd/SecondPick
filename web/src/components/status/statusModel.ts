@@ -1,5 +1,5 @@
 import type { Monitor, MonitorPage } from "../../api/monitorClient";
-import { monitorErrors, monitorPhases } from "../../api/monitorClient";
+import { hasScheduledSearchRetry, monitorErrorMessage, monitorPhases } from "../../api/monitorClient";
 import type { ProjectOverview, Study, WindowMonitor } from "../../api/projectClient";
 import type { MonitorTask } from "../../features/projects/monitorTasks";
 
@@ -16,11 +16,14 @@ export function monitorExecution(m?: Monitor, now = Date.now()): StatusValue {
   const updatedAt = m.updated_at;
   if (m.state === "running") return { kind: "running", label: "正在采集", updatedAt,
     action: m.desired_state === "stopped" ? "正在停止监控并保存已采集数据" : m.desired_state === "paused" ? "正在暂停采集并保存数据"
+      : m.result.worker_status?.verification_state === "SUSPECTED" ? "发现疑似安全验证，新请求已暂停，正在确认"
       : m.result.worker_status?.phase === "completed" ? "采集程序已返回，等待本轮结算"
       : m.result.worker_status?.phase === "collecting" ? "正在执行已确认的采集范围；当前页及商品进度未提供"
       : monitorPhases[m.result.worker_status?.phase ?? ""] ?? "正在执行采集，细分动作未提供" };
+  if (hasScheduledSearchRetry(m)) return { kind: "waiting", label: "等待自动重试", updatedAt,
+    reason: monitorErrorMessage(m) };
   if (m.state === "needs_attention" || (m.error_code && m.error_code !== "cancelled")) return { kind: "attention", label: "采集需要处理", updatedAt,
-    reason: monitorErrors[m.error_code ?? ""] ?? `后端报告异常${m.error_code ? `：${m.error_code}` : "，请查看运行记录"}` };
+    reason: monitorErrorMessage(m) ?? `后端报告异常${m.error_code ? `：${m.error_code}` : "，请查看运行记录"}` };
   if (m.state === "waiting") {
     const planned = m.next_run_at && /(?:Z|[+-]\d{2}:\d{2})$/i.test(m.next_run_at) ? Date.parse(m.next_run_at) : NaN;
     return { kind: "waiting", label: "等待下一轮", updatedAt,

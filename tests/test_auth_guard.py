@@ -90,7 +90,7 @@ def test_legacy_migration_is_conservative_and_idempotent(tmp_path, legacy):
             conn.execute("UPDATE monitors SET error_code='verification_required' WHERE id=?", (monitor['id'],))
     store = BrowserJobStore(cfg)
     guard = store.status()['manual_requirement']
-    assert guard['required'] and store.status()['auth_status'] == 'invalid'
+    assert guard['required'] and store.status()['auth_status'] == ('invalid' if legacy.startswith('invalid') else 'unknown')
     assert guard['source'] == {'invalid_unknown':'legacy_unknown','invalid_monitor':'legacy_monitor',
                                'probe_challenge':'legacy_session_probe','lost_invalid_write':'legacy_monitor'}[legacy]
     for _ in range(2):
@@ -114,7 +114,7 @@ def test_pending_probe_cannot_overwrite_new_latch(tmp_path):
     finally:
         session_probe.read_monitor_login = original
     assert store.status()['manual_requirement']['required']
-    assert store.status()['auth_status'] == 'invalid'
+    assert store.status()['auth_status'] == 'unknown'
 
 
 def test_old_invalid_writer_cannot_be_hidden_by_verified_probe_phase(tmp_path):
@@ -274,7 +274,7 @@ def test_real_manual_flow_only_unlocks_after_positive_evidence_and_durable_snaps
     else:
         guard = store.status()['manual_requirement']
         assert guard['required'] and guard['reason'] == before['reason'] and guard['source'] == before['source']
-        assert store.status()['auth_status'] == 'invalid'
+        assert store.status()['auth_status'] == 'verified'
         store.recover_interrupted()
         called = []
         async def forbidden(*args):

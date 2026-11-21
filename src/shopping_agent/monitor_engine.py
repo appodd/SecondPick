@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import hashlib
 import os
 from pathlib import Path
 import signal
@@ -16,16 +15,90 @@ import sqlite3
 from shopping_agent.goofish_import import import_goofish_jsonl
 from shopping_agent.goofish_prices import import_price_observations
 from shopping_agent.db import connect, utc_now_iso
-from shopping_agent.goofish_status import read_worker_status
+from shopping_agent.goofish_status import PHASES, read_worker_status
+from shopping_agent.goofish_progress import read_collection_coverage
+from shopping_agent.goofish_safety import OBSERVATION_REASONS
 from shopping_agent.monitor_diagnostics import MonitorDiagnostics, retention_status
 from shopping_agent.browser.monitor_auth import load_monitor_login
 from shopping_agent.goofish_browser import CredentialError, collection_environment
-from shopping_agent.monitor_logs import ConsoleLog
+from shopping_agent.monitor_logs import ConsoleLog, ROUND, monitor_directory
 from shopping_agent.workbench_lifecycle import emit as lifecycle_event
 
 SUPPORTED_REVISION = "f85d140b6b45029d9a0925feb96dad733b41396d"
-ERRORS = {"login_required", "verification_required", "engine_failed", "engine_dependencies_missing", "engine_save_failed",
-          "engine_paused", "engine_timezone_missing", "engine_pipeline_failed", "engine_sync_failed", "engine_version_unsupported"}
+# Accept older outcomes that embedded the bounded trace, while keeping file IO bounded.
+MAX_WORKER_OUTCOME_BYTES = 32 * 1024
+ERRORS = {"login_required", "verification_required", "verification_inconclusive", "engine_failed", "engine_dependencies_missing", "engine_save_failed",
+          "engine_paused", "engine_timezone_missing", "engine_pipeline_failed", "engine_sync_failed", "engine_version_unsupported",
+          "engine_search_failed"}
+VERIFICATION_TERMINALS = {"verification_required": "CONFIRMED", "verification_inconclusive": "INCONCLUSIVE"}
+
+
+def read_outcome(path):
+    with path.open("rb") as stream:
+        payload = stream.read(MAX_WORKER_OUTCOME_BYTES + 1)
+    if len(payload) > MAX_WORKER_OUTCOME_BYTES:
+        raise ValueError("Invalid worker outcome")
+    data = json.loads(payload)
+    if not isinstance(data, dict):
+        raise ValueError("Invalid worker outcome")
+    return data
+
+
+def _optional_worker_record(path):
+    try:
+        return read_outcome(path)
+    except (OSError, ValueError, TypeError, RecursionError):
+        return {}
+
+
+def _round_verification(directory, round_id, statuses, outcome=None):
+    """Read bounded, round-correlated evidence in confirmation order."""
+    if not ROUND.fullmatch(round_id):
+        return None, None, None
+    if outcome is None:
+        outcome = _optional_worker_record(directory / "outcome.json")
+    summary = outcome.get("safety_stop")
+
+    for code, terminal in VERIFICATION_TERMINALS.items():
+        # Status readers have already verified the round id. A recorded or
+        # observed pending challenge is an inconclusive stop after worker exit.
+        states = (terminal, "SUSPECTED") if terminal == "INCONCLUSIVE" else (terminal,)
+        records = [status for status in statuses if status and (
+            status.get("error_code") == code or status.get("verification_state") in states)]
+        if (isinstance(summary, dict) and summary.get("round_id") == round_id
+                and summary.get("error_code") == outcome.get("error_code") == code
+                and summary.get("verification_state") in (None, terminal)):
+            records.append(summary)
+        event = _optional_worker_record(directory / "logs" / f"safety-stop-{round_id}-{code}.json")
+        if (event.get("round_id") == round_id and event.get("error_code") == code
+                and event.get("event") == "collection_safety_stop"
+                and event.get("verification_state") in (None, terminal)):
+            records.append(event)
+        if not records:
+            continue
+
+        if terminal == "INCONCLUSIVE":
+            reason = next((item["observation_reason"] for item in records
+                           if isinstance(item.get("observation_reason"), str)
+                           and item["observation_reason"] in OBSERVATION_REASONS), None)
+            if reason is None and any(item.get("verification_state") == "SUSPECTED" for item in records):
+                reason = "worker_interrupted"
+            return code, "inconclusive", reason
+        if any(item.get("verification_state") == terminal or item.get("business_code") == "FAIL_SYS_USER_VALIDATE"
+               or item.get("verification_frame_confirmed") is True
+               or (item.get("signal") == "verification_widget"
+                   and (item.get("verification_control_visible") is True or item.get("verification_prompt_visible") is True))
+               for item in records):
+            return code, "confirmed", None
+        return code, "suspected" if any(item.get("signal") == "verification_widget" for item in records) else None, None
+    return None, None, None
+
+
+def interrupted_verification(config, monitor_id, round_id):
+    """Recover only evidence correlated with the durable scheduler claim."""
+    directory = monitor_directory(config, monitor_id)
+    code, _, _ = _round_verification(directory, round_id, (read_worker_status(directory, round_id),))
+    return code
 
 
 class EngineError(RuntimeError):
@@ -163,7 +236,7 @@ class GoofishEngine:
         return root
 
     def run(self, monitor, stop):
-        round_id = uuid.uuid4().hex
+        round_id = monitor.get("round_id") or uuid.uuid4().hex
         diagnostics = MonitorDiagnostics(self.config, monitor, round_id) if "task_id" in monitor else None
         try:
             root = self.preflight()
@@ -177,8 +250,7 @@ class GoofishEngine:
                 diagnostics.emit("preflight", exc.code)
             raise
         cfg = self.config.monitor_engine
-        database_key = hashlib.sha256(str(self.config.database_path.resolve()).encode()).hexdigest()[:16]
-        directory = cfg.work_dir.resolve() / database_key / f"monitor-{monitor['id']}"
+        directory = monitor_directory(self.config, monitor["id"])
         directory.mkdir(parents=True, exist_ok=True)
         marker = directory / "session.marker"
         if marker.is_symlink() or marker.exists() and marker.stat().st_size != 2:
@@ -204,13 +276,18 @@ class GoofishEngine:
         error = None
         guard_state = None
         collection_stats = None
+        coverage = None
         auth_invalidation_failed = False
+        verification_evidence = None
+        verification_observation = None
         totals = {name: dict(imported=0, duplicates=0, invalid=0, out_of_scope=0,
                             run_id=None, bytes_read=0, has_more=False, pending_tail=False)
                   for name in ("products", "cards", "prices")}
         failed_streams = set()
         pool_count = 0
         worker_status = None
+        reported_worker_status = None
+        data = None
         retention = retention_status(directory)
         last_progress = None
         retention_warned = False
@@ -231,6 +308,11 @@ class GoofishEngine:
                     **({"sync_failed_streams": sorted(failed_streams)} if failed_streams else {}),
                     **({"failure_guard": guard_state} if guard_state is not None else {}),
                     **({"collection": collection_stats} if collection_stats is not None else {}),
+                    **({"coverage": coverage} if coverage is not None else {}),
+                    **({"verification_evidence": verification_evidence}
+                       if error in {"verification_required", "verification_inconclusive"} and verification_evidence else {}),
+                    **({"verification_observation": verification_observation}
+                       if error == "verification_inconclusive" and verification_observation else {}),
                     **({"auth_invalidation_failed": True} if auth_invalidation_failed else {})}
 
         def sync():
@@ -293,26 +375,35 @@ class GoofishEngine:
                         cwd=directory, env=env, stop=stop, timeout=cfg.timeout_seconds, on_tick=sync,
                         input_data=credential_payload, output_log=console,
                         lifecycle_context=dict(task_id=monitor['task_id'], monitor_id=monitor['id'], round_id=round_id))
-            with outcome.open("rb") as stream:
-                payload = stream.read(4097)
-            if len(payload) > 4096:
+            data = read_outcome(outcome)
+            if "error_code" not in data:
                 raise ValueError("Invalid worker outcome")
-            data = json.loads(payload)
-            if not isinstance(data, dict) or "error_code" not in data:
-                raise ValueError("Invalid worker outcome")
-            if data.get("error_code"):
-                error = data["error_code"] if data["error_code"] in ERRORS else "engine_failed"
+            code = data["error_code"]
+            if code is not None and (not isinstance(code, str) or code not in ERRORS):
+                raise ValueError("Invalid worker outcome error code")
+            phase = data.get("worker_phase")
+            if "worker_phase" in data and (
+                not isinstance(phase, str) or phase not in PHASES or code is None and phase != "completed"
+            ):
+                raise ValueError("Invalid worker outcome phase")
+            error = code
+            if phase:
+                reported_worker_status = {"phase": phase, "error_code": error}
             state = data.get("failure_guard")
             if isinstance(state, dict) and type(state.get("consecutive_failures")) is int and 0 <= state["consecutive_failures"] <= 2**31:
                 from datetime import datetime
                 paused = state.get("paused_until")
                 if paused is not None:
-                    datetime.fromisoformat(paused)
+                    try:
+                        datetime.fromisoformat(paused)
+                    except (ValueError, TypeError):
+                        paused = None  # Invalid auxiliary data cannot discard the safety result.
                 guard_state = {"consecutive_failures": state["consecutive_failures"], "paused_until": paused}
             stats = data.get("collection")
             keys = ("raw_saved", "seller_records_saved", "seller_profile_failures")
             if isinstance(stats, dict) and all(type(stats.get(k)) is int and 0 <= stats[k] <= 2**31 for k in keys):
                 collection_stats = {k: stats[k] for k in keys}
+            coverage = read_collection_coverage(data.get("coverage"))
         except EngineError as exc:
             error = exc.code
         except (OSError, ValueError, TypeError, RecursionError):
@@ -334,20 +425,34 @@ class GoofishEngine:
                 break
         # A worker may have latched verification before a timeout, teardown or
         # outcome-file failure. Auxiliary failures must not replace that reason.
-        observed = read_worker_status(directory, round_id) or worker_status or {}
-        if observed.get("error_code") == "verification_required" or (
-            error not in {"login_required", "verification_required"} and observed.get("error_code") == "login_required"
-        ):
-            error = observed["error_code"]
+        final_status = read_worker_status(directory, round_id)
+        code, evidence, observation = _round_verification(directory, round_id, (final_status, worker_status), data)
+        worker_status = final_status or worker_status or reported_worker_status
+        if (worker_status or {}).get("error_code") == "login_required" and error not in VERIFICATION_TERMINALS:
+            error = "login_required"
+        if code == "verification_required" or (code and error not in {"login_required", "verification_required"}):
+            error = code
+        if code and code == error:
+            verification_evidence, verification_observation = evidence, observation
+            if worker_status is reported_worker_status and reported_worker_status:
+                worker_status["verification_state"] = VERIFICATION_TERMINALS[code]
+        if error == "verification_inconclusive":
+            verification_evidence = "inconclusive"
+        if coverage:
+            saved = totals["products"]["imported"] or totals["cards"]["imported"] or totals["prices"]["imported"]
+            if coverage["state"] == "failed" and saved:
+                coverage["state"] = "partial"
+            elif coverage["state"] in {"complete", "empty"} and (error or result()["sync_pending"]):
+                coverage["state"] = "partial" if saved else "failed"
         if error:
             diagnostics.emit("finished", error, **counts())
         if result()["sync_pending"]:
             diagnostics.emit("sync", "sync_pending", **counts())
         diagnostics.emit("finished", "round_finished", **counts())
-        if error == 'verification_required' or shared_login and error == 'login_required':
+        if error in {'verification_required', 'verification_inconclusive'} or shared_login and error == 'login_required':
             try:
                 with connect(self.config.database_path, timeout=.25) as conn:
-                    if error == 'verification_required':
+                    if error in {'verification_required', 'verification_inconclusive'}:
                         from shopping_agent.browser.auth_guard import require_manual
                         require_manual(conn, reason=error, source='monitor_engine')
                     else:

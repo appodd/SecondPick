@@ -213,14 +213,15 @@ test("project pages and evidence drawer stay usable at 1024/1280/1440", async ({
     ).toBe(true);
     await page.locator(".sp-product-cell").first().click();
     await expect(
-      page.getByRole("dialog", { name: "商品与卖家证据" }),
+      page.getByRole("dialog", { name: "商品详情", exact: true }),
     ).toBeVisible();
+    await page.getByText("更多商品与卖家证据", { exact: true }).click();
     await expect(
       page.getByRole("heading", { name: "卖家研究", exact: true }),
     ).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(
-      page.getByRole("dialog", { name: "商品与卖家证据" }),
+      page.getByRole("dialog", { name: "商品详情", exact: true }),
     ).toHaveCount(0);
   }
 });

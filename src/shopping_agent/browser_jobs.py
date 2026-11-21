@@ -120,7 +120,6 @@ class BrowserJobStore:
             if guard['required']:
                 if state == 'verified':
                     raise BrowserJobError('manual_verification_required', '请本人完成登录验证并保存新快照，才能解除安全限制。')
-                conn.execute("UPDATE browser_auth SET state='invalid' WHERE id=1")
                 conn.execute('UPDATE browser_session_check SET generation=? WHERE id=1', (uuid.uuid4().hex,))
                 return
             conn.execute("UPDATE browser_auth SET state=? WHERE id=1", (state,))
@@ -210,6 +209,8 @@ class BrowserJobStore:
                     raise BrowserJobError("execution_conflict", "此执行不能重试。")
             elif retry_of is not None:
                 raise BrowserJobError("execution_conflict", "重试来源不存在。")
+            if ensure_guard(conn)["required"]:
+                raise BrowserJobError("manual_verification_required", "采集安全限制尚未解除，请先完成人工验证。")
             if investigation:
                 validate_execution(conn, self.config, investigation, investigation_id)
             self._ensure_free(conn)
@@ -324,7 +325,8 @@ class BrowserJobStore:
             for row in conn.execute("SELECT id FROM browser_jobs WHERE state IN ('queued','running')").fetchall():
                 self._append_event(conn, row["id"], "job_finished", {"state": "interrupted", "error_code": "service_restarted"})
             conn.execute("UPDATE browser_jobs SET state='interrupted',stage='interrupted',error_code='service_restarted',error_detail='服务重启，采集未自动重试。',completed_at=? WHERE state IN ('queued','running')", (utc_now_iso(),))
-            conn.execute("UPDATE browser_auth SET state=? WHERE id=1", ('invalid' if guard['required'] else 'unknown',))
+            if not guard['required']:
+                conn.execute("UPDATE browser_auth SET state='unknown' WHERE id=1")
             from shopping_agent.project_investigations import linked, finish_investigation
             for row in conn.execute("SELECT * FROM browser_jobs WHERE state='interrupted'").fetchall():
                 owner = linked(conn, row['request_id'])

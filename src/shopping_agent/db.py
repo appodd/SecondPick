@@ -376,6 +376,7 @@ CREATE TABLE IF NOT EXISTS monitors (
   interval_seconds INTEGER NOT NULL,
   max_rounds INTEGER NOT NULL,
   collect_seller_profiles INTEGER NOT NULL DEFAULT 0,
+  initial_search_retry_used INTEGER NOT NULL DEFAULT 0 CHECK(initial_search_retry_used IN (0,1)),
   rounds INTEGER NOT NULL DEFAULT 0,
   imported INTEGER NOT NULL DEFAULT 0,
   state TEXT NOT NULL CHECK(state IN ('waiting','running','paused','stopped','needs_attention')),
@@ -388,6 +389,10 @@ CREATE TABLE IF NOT EXISTS monitors (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_running_monitor ON monitors((1)) WHERE state='running';
 CREATE INDEX IF NOT EXISTS monitors_task ON monitors(task_id,id DESC);
+CREATE TABLE IF NOT EXISTS monitor_inflight_rounds (
+  monitor_id INTEGER PRIMARY KEY REFERENCES monitors(id) ON DELETE CASCADE,
+  round_id TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS monitor_diagnostic_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -694,7 +699,8 @@ def _ensure_research_workflow_schema(conn: sqlite3.Connection) -> None:
     for table, columns in {
         "action_requests": {"search_query": "TEXT", "max_pages": "INTEGER NOT NULL DEFAULT 1"},
         "browser_jobs": {"analysis_operation_id": "INTEGER REFERENCES operations(id)"},
-        "monitors": {"collect_seller_profiles": "INTEGER NOT NULL DEFAULT 0"},
+        "monitors": {"collect_seller_profiles": "INTEGER NOT NULL DEFAULT 0",
+                     "initial_search_retry_used": "INTEGER NOT NULL DEFAULT 0 CHECK(initial_search_retry_used IN (0,1))"},
         "monitor_import_records": {"seller_json": "TEXT NOT NULL DEFAULT '{}'",
                                    "evidence_json": "TEXT NOT NULL DEFAULT '{}'",
                                    "evidence_stage": "TEXT NOT NULL DEFAULT 'product_record'",

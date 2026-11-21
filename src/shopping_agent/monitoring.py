@@ -6,14 +6,32 @@ from datetime import datetime, timedelta, timezone
 import json
 import threading
 import sqlite3
+import uuid
 
 from shopping_agent.db import connect, initialize
-from shopping_agent.monitor_engine import EngineError
-from shopping_agent.browser.auth_guard import is_locked
+from shopping_agent.monitor_engine import EngineError, interrupted_verification
+from shopping_agent.browser.auth_guard import COLLECTION_GUARD_REASONS, is_locked, require_manual
 
 
 class MonitorError(ValueError):
     pass
+
+
+def _persist_verification(conn, reason, source):
+    current = conn.execute("SELECT required,reason FROM browser_auth_guard WHERE id=1").fetchone()
+    if not current or not current["required"] or current["reason"] not in {reason, "verification_required"}:
+        require_manual(conn, reason=reason, source=source)
+
+
+def _initial_search_timeout_can_retry(result):
+    coverage = result.get("coverage") or {}
+    return (result.get("error_code") == "engine_failed" and result.get("sync_pending") is False
+            and coverage.get("search_stop") == "initial_response_timeout" and coverage.get("first_failed_page") == 1
+            and coverage.get("state") == "failed" and coverage.get("pages_completed") == 0
+            and coverage.get("detail_attempted") == 0 and result.get("imported") == 0
+            and all((result.get(stream) or {}).get("imported") == 0 for stream in ("search_cards", "price_observations"))
+            and (result.get("collection") or {}).get("raw_saved") == 0
+            and not (result.get("failure_guard") or {}).get("paused_until"))
 
 
 class MonitorStore:
@@ -31,6 +49,7 @@ class MonitorStore:
     @staticmethod
     def record(row):
         result = dict(row)
+        result.pop("initial_search_retry_used", None)
         result["result"] = json.loads(result.pop("result_json"))
         result["collect_seller_profiles"] = bool(result["collect_seller_profiles"])
         return result
@@ -114,8 +133,12 @@ class MonitorStore:
             row = conn.execute("SELECT * FROM monitors WHERE state='waiting' AND next_run_at<=? ORDER BY next_run_at,id LIMIT 1", (self.clock().isoformat(),)).fetchone()
             if row is None:
                 return None
-            conn.execute("UPDATE monitors SET state='running',desired_state=NULL,updated_at=? WHERE id=?", (self.clock().isoformat(), row["id"]))
-            return self.record(conn.execute("SELECT * FROM monitors WHERE id=?", (row["id"],)).fetchone())
+            round_id = uuid.uuid4().hex
+            conn.execute("UPDATE monitors SET state='running',desired_state=NULL,error_code=NULL,updated_at=? WHERE id=?",
+                         (self.clock().isoformat(), row["id"]))
+            conn.execute("INSERT INTO monitor_inflight_rounds(monitor_id,round_id) VALUES(?,?)", (row["id"], round_id))
+            return {**self.record(conn.execute("SELECT * FROM monitors WHERE id=?", (row["id"],)).fetchone()),
+                    "round_id": round_id}
 
     def finish(self, monitor_id, result):
         continuation = getattr(self, 'continue_window', None)
@@ -125,21 +148,26 @@ class MonitorStore:
             if row is None:
                 return
             error = result.get("error_code")
-            if error == 'verification_required':
-                from shopping_agent.browser.auth_guard import require_manual
-                require_manual(conn, reason=error, source='monitor_result')
+            if error in COLLECTION_GUARD_REASONS:
+                _persist_verification(conn, error, 'monitor_result')
             rounds = row["rounds"] + 1
             max_rounds = row['max_rounds']
             # Only explicitly confirmed SecondPick ongoing/timed windows roll
             # this internal counter. Legacy monitors keep their original quota.
             if continuous_window and not error and rounds >= max_rounds:
                 max_rounds = rounds + 1000
-            state = row["desired_state"] or ("needs_attention" if error else "stopped" if rounds >= max_rounds else "waiting")
+            retry = (not row["desired_state"] and rounds < max_rounds and not row["initial_search_retry_used"]
+                     and _initial_search_timeout_can_retry(result) and not is_locked(conn))
+            retry_used = int(bool(retry or row["initial_search_retry_used"])
+                             and (error is not None or bool(result.get("sync_pending"))))
+            state = row["desired_state"] or ("needs_attention" if error and not retry else "stopped" if rounds >= max_rounds else "waiting")
             now = self.clock()
             next_run = (now + timedelta(seconds=row["interval_seconds"])).isoformat() if state == "waiting" else None
             conn.execute("""UPDATE monitors SET state=?,desired_state=NULL,rounds=?,imported=imported+?,
-                result_json=?,error_code=?,next_run_at=?,updated_at=?,max_rounds=? WHERE id=?""",
-                (state, rounds, result.get("imported", 0), json.dumps(result), error, next_run, now.isoformat(), max_rounds, monitor_id))
+                result_json=?,error_code=?,next_run_at=?,updated_at=?,max_rounds=?,initial_search_retry_used=? WHERE id=?""",
+                (state, rounds, result.get("imported", 0), json.dumps(result), error, next_run, now.isoformat(),
+                 max_rounds, retry_used, monitor_id))
+            conn.execute("DELETE FROM monitor_inflight_rounds WHERE monitor_id=?", (monitor_id,))
 
     def requested_stop(self, monitor_id):
         guard = getattr(self, 'window_guard', None)
@@ -150,6 +178,8 @@ class MonitorStore:
 
     def recover_interrupted(self):
         with self.transaction() as conn:
+            inflight = conn.execute("""SELECT i.monitor_id,i.round_id FROM monitor_inflight_rounds i
+                JOIN monitors m ON m.id=i.monitor_id WHERE m.state='running'""").fetchall()
             # A crash can happen after evidence/checkpoint commit but before
             # publishing progress or finish accounting. Recover saved totals
             # from this monitor's own product records, without counting cards.
@@ -158,6 +188,13 @@ class MonitorStore:
                 AND mi.source_task='shopping-monitor-' || monitors.id AND mi.evidence_stage='product_record')),
                 state='paused',desired_state=NULL,next_run_at=NULL,
                 error_code='service_restarted',updated_at=? WHERE state IN ('running','waiting')""", (self.clock().isoformat(),))
+            for row in inflight:
+                reason = interrupted_verification(self.config, row["monitor_id"], row["round_id"])
+                if reason:
+                    _persist_verification(conn, reason, 'monitor_recovery')
+                    conn.execute("UPDATE monitors SET state='needs_attention',error_code=? WHERE id=?",
+                                 (reason, row["monitor_id"]))
+            conn.execute("DELETE FROM monitor_inflight_rounds")
 
 
 def _database_busy(exc):
@@ -217,7 +254,7 @@ class MonitorCoordinator:
             finally:
                 done.set()
                 watcher.join(timeout=2)
-            if control_failed.is_set() and result.get("error_code") not in {"login_required", "verification_required"}:
+            if control_failed.is_set() and result.get("error_code") not in {"login_required", "verification_required", "verification_inconclusive"}:
                 result["error_code"] = "engine_sync_failed"
             while True:
                 try:

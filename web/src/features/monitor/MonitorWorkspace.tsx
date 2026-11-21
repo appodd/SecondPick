@@ -2,7 +2,7 @@ import { getLocale, t, ui, useLocale } from '../../i18n';
 import { useEffect, useRef, useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { monitorApi, monitorErrors, monitorPhases, type Monitor, type MonitorScope } from "../../api/monitorClient";
+import { hasScheduledSearchRetry, monitorApi, monitorCoverageMessage, monitorErrorMessage, monitorErrors, monitorPhases, type Monitor, type MonitorScope } from "../../api/monitorClient";
 import { MonitorConsole } from "./MonitorConsole";
 import { StatusBadge, StatusSnapshot, useExecutionStatus } from "../../components/status/ExecutionStatus";
 import { monitorExecution } from "../../components/status/statusModel";
@@ -89,7 +89,8 @@ function MonitorCard({ monitor: m, enabled, candidatePool }: { monitor: Monitor;
       <div><dt>{t("报价观察")}</dt><dd>{m.result.price_observations?.imported ?? "—"}</dd></div>
     </dl>
     <p className="muted">{t("以上仅为本轮新增，0 不代表历史数据清零；— 表示本轮未报告该项。三类记录可能指向同一商品，不相加作为候选数量。采集程序返回不代表已覆盖所有商品。")}</p>
-    {m.error_code && <p className="scoped-error">{monitorErrors[m.error_code] ?? monitorErrors.engine_failed}</p>}
+    {m.result.coverage && m.state !== "running" && <p className="sp-muted">{monitorCoverageMessage(m)}</p>}
+    {m.error_code && <p className={hasScheduledSearchRetry(m) ? "sp-muted" : "scoped-error"}>{monitorErrorMessage(m) ?? monitorErrors.engine_failed}</p>}
     {m.result.sync_pending && <p>{t("还有记录待同步；源记录已保留，候选数量以已入库数据为准。")}</p>}
     {m.result.retention?.warning && <p>{t("采集记录较多，请留意磁盘空间；系统会保留商品证据。")}</p>}
     {m.result.diagnostics_available === false && <p>{t("部分运行记录未能保存，已入库商品保留。")}</p>}

@@ -26,6 +26,7 @@ export interface ResponsiveDrawerProps {
   triggerIcon?: ReactNode;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  headerActions?: ReactNode;
   footer?: ReactNode;
 }
 
@@ -37,6 +38,7 @@ export function ResponsiveDrawer({
   triggerIcon,
   open: controlledOpen,
   onOpenChange,
+  headerActions,
   footer,
 }: ResponsiveDrawerProps) {
   useLocale();
@@ -172,6 +174,7 @@ export function ResponsiveDrawer({
           >
             <header className="responsive-drawer__header">
               <h2 id={titleId}>{uiText(title)}</h2>
+              {headerActions}
               <button
                 className="icon-button"
                 type="button"

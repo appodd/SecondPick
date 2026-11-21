@@ -1,4 +1,5 @@
 """Real local host processes, temporary data, no platform/model requests."""
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -12,7 +13,7 @@ from urllib.request import urlopen
 import pytest
 
 from shopping_agent import workbench_host as host
-from shopping_agent.workbench_lifecycle import ConsoleJournal, Journal, Lifecycle, emit
+from shopping_agent.workbench_lifecycle import ConsoleJournal, Journal, Lifecycle, LineStream, emit
 
 
 def options(tmp_path):
@@ -79,8 +80,8 @@ def test_detached_host_survives_launcher_exit_duplicate_start_and_graceful_stop(
         first = json.loads(started.stdout)
         assert first['running'] and host.process_alive(first['server_pid'])
         # start's process has already exited; HTTP service remains alive.
-        for _ in range(3):
-            with urlopen(f'http://127.0.0.1:{opts.port}/api/health', timeout=3) as response:
+        for query in ('', '?trace=synthetic-private-query', '?token=synthetic-private-token'):
+            with urlopen(f'http://127.0.0.1:{opts.port}/api/health{query}', timeout=3) as response:
                 assert json.load(response) == {'status': 'ok'}
             time.sleep(.2)
         second = json.loads(cli(opts, 'start').stdout)
@@ -97,7 +98,11 @@ def test_detached_host_survives_launcher_exit_duplicate_start_and_graceful_stop(
         assert any(e['event'] == 'service_ready' for e in events)
         assert any(e['event'] == 'service_exited' and e['exit_code'] == 0 and e['reason'] == 'user_stop' for e in events)
         assert logs(directory, 'supervisor.jsonl')[-1]['exit_code'] == 0
-        assert (directory / 'console.jsonl').stat().st_size > 0
+        console = '\n'.join(row['text'] for row in logs(directory, 'console.jsonl'))
+        assert '--- Logging error ---' not in console
+        assert 'GET /api/health HTTP/1.1" 200' in console
+        assert 'GET /api/health?[REDACTED] HTTP/1.1" 200' in console
+        assert 'synthetic-private-query' not in console and 'synthetic-private-token' not in console
     finally:
         host.stop(opts, timeout=15)
 
@@ -132,6 +137,21 @@ def test_runtime_log_rotation_and_secrets_are_not_exported(tmp_path):
     events.close()
     assert json.loads((tmp_path / 'events.jsonl').read_text())['pid'] == 123
     assert 'not-allowed' not in (tmp_path / 'events.jsonl').read_text()
+
+
+def test_foreground_console_uses_the_same_redaction_as_the_journal(tmp_path):
+    journal = ConsoleJournal(tmp_path / 'console.jsonl')
+    terminal = StringIO()
+    try:
+        stream = LineStream(journal, terminal)
+        stream.write('GET /api/health?trace=synthetic-private-query HTTP/1.1\n')
+        stream.write('GET /api/health?token=synthetic-private-token HTTP/1.1\n')
+    finally:
+        journal.close()
+    lines = terminal.getvalue().splitlines()
+    assert lines == [row['text'] for row in logs(tmp_path, 'console.jsonl')]
+    assert lines[0] == 'GET /api/health?[REDACTED] HTTP/1.1'
+    assert 'synthetic-private-token' not in lines[1]
 
 
 def test_log_write_failure_does_not_recurse_into_redirected_stderr(tmp_path, monkeypatch):

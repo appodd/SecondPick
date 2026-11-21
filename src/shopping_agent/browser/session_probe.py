@@ -390,10 +390,13 @@ class SavedSessionVerifier:
                 return
             if conn.execute("SELECT 1 FROM browser_jobs WHERE state IN ('queued','running')").fetchone():
                 phase, reason, fingerprint = 'unknown', 'manual_login_in_progress', None
-            state = 'verified' if phase == 'verified' else 'invalid' if phase in {'invalid', 'verification_required'} else 'unknown'
+            state = 'verified' if phase == 'verified' else 'invalid' if phase == 'invalid' else 'unknown'
             if phase == 'verification_required':
                 require_manual(conn, reason='verification_required', source='session_probe')
-            conn.execute('UPDATE browser_auth SET state=? WHERE id=1', (state,))
-            conn.execute("UPDATE browser_session_check SET phase=?,reason=?,checked_at=?,verified_at=CASE WHEN ?='verified' THEN ? ELSE verified_at END,fingerprint=? WHERE id=1",
-                         (phase, reason, now, phase, now, fingerprint))
+            else:
+                conn.execute('UPDATE browser_auth SET state=? WHERE id=1', (state,))
+            conn.execute("""UPDATE browser_session_check SET phase=?,reason=?,checked_at=?,
+                verified_at=CASE WHEN ?='verified' THEN ? ELSE verified_at END,
+                fingerprint=CASE WHEN ?='verification_required' THEN fingerprint ELSE ? END WHERE id=1""",
+                         (phase, reason, now, phase, now, phase, fingerprint))
         emit('session_probe_finished', phase=phase, reason=reason)

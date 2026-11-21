@@ -83,12 +83,12 @@ def create_app(config_path: Path, settings_path: Path) -> FastAPI:
             app.state.conversation_service = service
             app.state.coordinator = OperationCoordinator(service, runtime)
             app.state.coordinator.recover_interrupted()
+            app.state.monitor_store = MonitorStore(config)
+            app.state.monitor_store.recover_interrupted()
             app.state.browser_store = BrowserJobStore(config)
             app.state.browser_store.recover_interrupted()
             backend = getattr(app.state, "browser_backend", None) or BrowserCollectionBackend()
             app.state.browser_coordinator = BrowserJobCoordinator(app.state.browser_store, backend, app.state.coordinator)
-            app.state.monitor_store = MonitorStore(config)
-            app.state.monitor_store.recover_interrupted()
             from shopping_agent.browser.session_probe import SavedSessionVerifier
             app.state.session_verifier = SavedSessionVerifier(app.state.browser_store,
                 **({'check': app.state.session_probe} if hasattr(app.state, 'session_probe') else {}))
@@ -100,6 +100,7 @@ def create_app(config_path: Path, settings_path: Path) -> FastAPI:
             visual_investigation_service(app)
             app.state.monitor_store.window_guard = app.state.project_research.settle_windows
             app.state.monitor_store.continue_window = app.state.project_research.continue_window
+            app.state.project_research.settle_windows()
             from shopping_agent.auto_covers import AutoCovers
             app.state.auto_covers = AutoCovers(config, resolver=getattr(app.state,'cover_resolver',None), transport=getattr(app.state,'cover_transport',None))
             app.state.project_research.start()

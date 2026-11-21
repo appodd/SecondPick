@@ -55,7 +55,8 @@ test("match and evidence stay separate across products, shortlist, overview, res
   await expect(page.getByText(/符合（据当前证据） · 卖家自述 · 实物待核实/)).toBeVisible();
   await page.goto("/projects/10?view=products");
   await row.locator("button.sp-product-cell").click();
-  const drawer = page.getByRole("dialog", { name: "商品与卖家证据" });
+  const drawer = page.getByRole("dialog", { name: "商品详情", exact: true });
+  await drawer.getByText("更多商品与卖家证据", { exact: true }).click();
   await expect(drawer.getByText(/符合（据当前证据） · 卖家自述 · 实物待核实/)).toBeVisible();
   expect(writes).toEqual([]);
 });

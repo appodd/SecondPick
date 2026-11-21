@@ -13,9 +13,9 @@ PHASES = {"preflight", "process", "sync", "retention", "finished"}
 CODES = {"round_started", "worker_bootstrap", "worker_timezone_check", "worker_engine_import", "worker_collecting", "worker_completed",
          "sync_progress", "sync_pending", "evidence_retained",
          "round_finished", "engine_not_configured", "engine_version_unsupported", "login_required",
-         "verification_required", "engine_failed", "engine_dependencies_missing", "engine_save_failed",
+         "verification_required", "verification_inconclusive", "engine_failed", "engine_dependencies_missing", "engine_save_failed",
          "engine_paused", "engine_timezone_missing", "engine_pipeline_failed", "engine_sync_failed",
-         "engine_timeout", "cancelled"}
+         "engine_timeout", "engine_search_failed", "cancelled"}
 COUNTS = {"imported", "search_cards", "price_observations", "candidate_pool_count", "invalid", "duplicates", "evidence_bytes"}
 
 

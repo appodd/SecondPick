@@ -51,6 +51,23 @@ export function XianyuPanel({ system }: { system: SystemState }) {
   const job = browser?.login_job;
   const active = isBrowserActive(job);
   const check = browser?.session_check;
+  const collectionLocked = !!browser?.manual_requirement?.required;
+  const pending = system.action.isPending ? system.action.variables : undefined;
+  const loginFlow = active || pending === "login";
+  const stopping = active && (job?.stop_requested || job?.stage === "stopping" || pending === "cancel");
+  const verifying = active && (job?.stage === "verifying_login" || job?.verify_requested || pending === "verify");
+  const canVerify = !stopping && !verifying && job?.state === "running"
+    && ["waiting_login", "login_not_verified"].includes(job.stage);
+  const canOpenLogin = !!browser?.enabled && !system.browser.isError && !browser?.active_job;
+  const verified = !loginFlow && !system.browser.isError && system.states.xianyu.tone === "good";
+  const primaryLabel = stopping ? "正在取消登录…"
+    : verifying ? "正在验证连接…"
+    : canVerify ? "我已登录，验证连接"
+    : loginFlow ? "正在打开登录窗口…"
+    : verified ? "重新打开登录窗口" : "打开闲鱼登录窗口";
+  const connectionState: ServiceState = loginFlow && !collectionLocked && !system.browser.isError
+    ? { label: "登录任务进行中", tone: "unknown", kind: "running", detail: "任务结束后更新登录状态。" }
+    : system.states.xianyu;
   const monitorProject = /^\/projects\/\d+/.exec(rememberedWorkspace())?.[0];
   const reasons: Record<string, string> = {
     snapshot_unavailable: t("未找到可用的登录快照，或快照无法解密，请本人重新登录。"),
@@ -62,23 +79,29 @@ export function XianyuPanel({ system }: { system: SystemState }) {
     navigation_not_confirmed: t("个人中心导航未成功，或出现被禁止的跳转，无法确认登录状态。"),
     no_positive_evidence: t("未取得明确的已登录页面证据，登录快照保持不变。"),
   };
-  return <section className="ss-card"><div className="ss-panel-title"><ShieldCheck /><div><h2>{t("闲鱼账户")}</h2><p>{t("在本机浏览器中登录，复用现有登录态管理。")}</p></div><StatusBadge state={system.states.xianyu} /></div>
-    <div className="ss-rows"><div className="ss-row"><div><b>{t("登录有效性")}</b><p>{t(system.states.xianyu.detail)}</p></div><StatusBadge state={system.states.xianyu} /></div>
+  return <section className="ss-card"><div className="ss-panel-title"><ShieldCheck /><div><h2>{t("闲鱼账户")}</h2><p>{t("在本机浏览器中登录，复用现有登录态管理。")}</p></div><StatusBadge state={connectionState} /></div>
+    <div className="ss-rows"><div className="ss-row"><div><b>{collectionLocked ? t("采集安全状态") : t("登录有效性")}</b><p>{t(connectionState.detail)}</p></div><StatusBadge state={connectionState} /></div>
+      {collectionLocked && <div className="ss-row"><div><b>{t("最近一次登录验证成功")}</b></div><span>{check?.verified_at ? new Date(check.verified_at).toLocaleString() : t("未提供")}</span></div>}
       <div className="ss-row"><div><b>{t("本地登录资料")}</b><p>{system.setup.isError || !system.setup.data ? t("未知") : system.setup.data.xianyu.profile_present ? t("检测到资料目录；内容与有效期未检查。") : t("尚未检测到资料。")}</p></div></div>
       <div className="ss-row"><div><b>{t("账户标识与登录时间")}</b><p>{t("后端未提供安全账户标识或授权有效期。")}</p></div><span>{t("未提供")}</span></div></div>
     {check?.reason && reasons[check.reason] ? <p role="status">{reasons[check.reason]}</p> : null}
     {check?.checked_at ? <p>{t("最近会话检查：{0}", [new Date(check.checked_at).toLocaleString()])}</p> : null}
-    {browser?.auth_status === 'verified' && !browser.manual_requirement?.required ? <div className="ss-notice neutral"><p>{t("账号已验证。重启后暂停的监控仍需你明确恢复，不会自动开始采集。")}</p><Link to={monitorProject ? `${monitorProject}?view=monitors` : '/'}>{monitorProject ? t("查看项目监控") : t("选择项目并查看监控")}</Link></div> : null}
-    {job ? <div className="ss-notice neutral" role="status"><strong>{t("登录任务 #")}{job.id} · {browserStageLabel[job.stage] ?? job.stage}</strong><p>{t("任务状态：")}{job.state}</p>{job.error_detail ? <p>{job.error_detail}</p> : null}<p>{t("后台浏览器任务的结果会在这里更新。")}</p></div> : null}
+    {verified ? <div className="ss-notice neutral"><p>{t("账号已验证。重启后暂停的监控仍需你明确恢复，不会自动开始采集。")}</p><Link to={monitorProject ? `${monitorProject}?view=monitors` : '/'}>{monitorProject ? t("查看项目监控") : t("选择项目并查看监控")}</Link></div> : null}
+    {job && (!verified || job.state !== "completed") ? <div className="ss-notice neutral ss-login-status" role="status"><strong>{t("登录任务 #")}{job.id} · {t(browserStageLabel[job.stage] ?? job.stage)}</strong>{!active ? <p>{t("任务状态：")}{job.state}</p> : null}{job.error_detail ? <p>{job.error_detail}</p> : null}</div> : null}
     {browser && !browser.enabled ? <div className="ss-notice"><strong>{t("后端未启用闲鱼登录")}</strong><p>{t("无法在网页打开登录窗口。请维护者检查现有平台与登录权限配置；此处不会修改采集策略。")}</p></div> : null}
     {browser?.active_job && !active ? <p>{t("浏览器正被任务 #")}{browser.active_job.id} {" "}{t("使用，请等待该任务结束。")}</p> : null}
-    {active || browser?.auth_status !== 'verified' || browser.manual_requirement?.required ? <div className="ss-login-reminder" role="note"><Info size={17} aria-hidden="true"/><p><strong>{t("先验证连接，再关闭浏览器。")}</strong>{" "}{t("在弹出的闲鱼网页中完成登录后，请保持浏览器打开，返回这里点击“我已登录，验证连接”；验证通过后再关闭浏览器。")}</p></div> : null}
-    <div className="ss-panel-foot">
-      <ActionButton system={system} kind="refresh">{t("刷新已保存状态")}</ActionButton>
-      <button disabled={system.action.isPending || !browser?.enabled || !!browser.active_job || browser.manual_requirement?.required || ['checking', 'invalid', 'verification_required'].includes(check?.phase ?? '') || browser?.auth_status === 'invalid'} onClick={() => system.action.mutate('session')}>{t("检查已保存的登录状态")}</button>
-      <button className="sp-primary" disabled={system.action.isPending || system.browser.isError || !browser?.enabled || !!browser.active_job} onClick={() => system.action.mutate("login")}>{system.states.xianyu.tone === "good" ? t("重新打开登录窗口") : t("打开闲鱼登录窗口")}</button>
-      {active && job?.state === "running" && ["waiting_login", "login_not_verified"].includes(job.stage) ? <ActionButton system={system} kind="verify">{t("我已登录，验证连接")}</ActionButton> : null}
-      {active && !job?.stop_requested ? <ActionButton system={system} kind="cancel">{t("取消登录任务")}</ActionButton> : null}
+    {canVerify || (verifying && !stopping) ? <div className="ss-login-reminder" role="note"><Info size={17} aria-hidden="true"/><p>{t(canVerify
+      ? "在闲鱼窗口完成登录后，请保持窗口打开，再点击下方的「我已登录，验证连接」。"
+      : "请保持闲鱼窗口打开，等待验证结果。")}</p></div> : null}
+    <div className="ss-panel-foot ss-xianyu-actions">
+      {!loginFlow || system.browser.isError ? <div className="ss-login-utilities">
+        <ActionButton system={system} kind="refresh">{t("刷新已保存状态")}</ActionButton>
+        <button disabled={system.action.isPending || !canOpenLogin || collectionLocked || ['checking', 'invalid', 'verification_required'].includes(check?.phase ?? '') || browser?.auth_status === 'invalid'} onClick={() => system.action.mutate('session')}>{t("检查已保存的登录状态")}</button>
+      </div> : null}
+      <div className="ss-login-actions">
+        {active ? <button disabled={system.action.isPending || !!stopping || system.browser.isError} onClick={() => system.action.mutate("cancel")}>{t("取消登录任务")}</button> : null}
+        <button className="sp-primary ss-login-primary" disabled={system.action.isPending || system.browser.isError || (loginFlow ? !canVerify : !canOpenLogin)} onClick={() => system.action.mutate(loginFlow ? "verify" : "login")}>{t(primaryLabel)}</button>
+      </div>
     </div>
   </section>;
 }

@@ -5,7 +5,8 @@ import { candidateIds } from "./reportCandidates";
 
 export interface GoalProposal { goal: string; budget: number | null; minimumMemory: number | null; hard: string[]; soft: string[] }
 export type ImpactKind = "outside" | "unknown" | "meets_known";
-export interface GoalImpact { card: ProjectCard; kind: ImpactKind; reasons: string[] }
+export type ConditionCheck = { kind: ImpactKind; label: string; value?: number; reason: string };
+export interface GoalImpact { card: ProjectCard; kind: ImpactKind; reasons: string[]; checks: ConditionCheck[] }
 export function memoryMinimum(text: string): number | null {
   const match = text.trim().match(/^(?:内存\s*(?:至少|不低于|≥|>=)\s*(\d+)\s*(?:GB|G)|(?:至少|不低于|≥|>=)\s*(\d+)\s*(?:GB|G)\s*(?:以上)?\s*内存)$/i);
   return match ? Number(match[1] ?? match[2]) : null;
@@ -19,27 +20,36 @@ export function goalImpact(cards: ProjectCard[], proposal: GoalProposal): GoalIm
   const memory = Math.max(proposal.minimumMemory ?? 0, ...hardMemory);
   const unsupported = proposal.hard.filter(text => text.trim() && memoryMinimum(text) === null);
   return [...new Map(cards.map(card => [card.listing_id, card])).values()].map(card => {
-    const reasons: string[] = []; let outside = false, unknown = false, checked = 0;
+    const reasons: string[] = [];
+    const checks: ConditionCheck[] = [];
     if (proposal.budget !== null) {
-      checked++;
       const usable = !/^\s*(?:求购|回收|出租|租赁|维修服务|维修报价|定金|订金)/.test(card.title) && card.price_value !== null && Number.isFinite(card.price_value) && card.price_value > 0
         && !/起|定金|订金|首付|每[月天]|\/(?:月|天)|\d\s*[-~～至]\s*\d|^\s*[¥￥]?\s*-/.test(card.price_text ?? "");
-      if (!usable) { unknown = true; reasons.push("没有可用于核对预算的单件挂牌价"); }
-      else if (card.price_value! > proposal.budget) { outside = true; reasons.push("按已保存挂牌价超出拟定预算"); }
-      else reasons.push("已保存挂牌价在拟定预算内（不是成交价）");
+      const kind = !usable ? "unknown" : card.price_value! > proposal.budget ? "outside" : "meets_known";
+      const reason = kind === "unknown" ? "没有可用于核对预算的单件挂牌价" : kind === "outside"
+        ? "按已保存挂牌价超出拟定预算" : "已保存挂牌价在拟定预算内（不是成交价）";
+      checks.push({ kind, reason, label: "挂牌价不超过 {0}", value: proposal.budget });
+      reasons.push(reason);
     }
     if (memory > 0) {
-      checked++;
       const parsed = extractSpecs(card.title);
       const memoryContext = /MacBook|iMac|ThinkPad|Mac\s*(?:mini|studio)|笔记本|台式|一体机|运行内存|\bRAM\b|内存(?!卡)/i.test(card.title);
       const ram = memoryContext && parsed.specs.memory ? Number.parseInt(parsed.specs.memory) : null;
-      if (ram === null || parsed.ambiguous.includes("memory")) { unknown = true; reasons.push("标题内存缺失、多配置或用途不明确，需要核实"); }
-      else if (ram < memory) { outside = true; reasons.push(`按标题自述 ${ram}GB，低于拟定的 ${memory}GB；尚未独立核实`); }
-      else reasons.push(`标题自述 ${ram}GB 暂符合内存条件，尚未独立核实`);
+      const kind = ram === null || parsed.ambiguous.includes("memory") ? "unknown" : ram < memory ? "outside" : "meets_known";
+      const reason = kind === "unknown" ? "标题内存缺失、多配置或用途不明确，需要核实" : kind === "outside"
+        ? `按标题自述 ${ram}GB，低于拟定的 ${memory}GB；尚未独立核实` : `标题自述 ${ram}GB 暂符合内存条件，尚未独立核实`;
+      checks.push({ kind, reason, label: "内存至少 {0} GB", value: memory });
+      reasons.push(reason);
     }
-    if (unsupported.length) { unknown = true; reasons.push(`另有 ${unsupported.length} 项硬条件不能用现有列表字段自动核对`); }
-    if (!checked) { unknown = true; reasons.push("本次没有可自动核对的预算或最低内存条件"); }
-    return { card, reasons, kind: outside ? "outside" : unknown ? "unknown" : "meets_known" };
+    const hasAutomaticCheck = checks.length > 0;
+    if (unsupported.length) {
+      reasons.push(`另有 ${unsupported.length} 项硬条件不能用现有列表字段自动核对`);
+      checks.push(...unsupported.map(label => ({ kind: "unknown" as const, reason: "硬条件证据待核实", label })));
+    }
+    if (!hasAutomaticCheck) reasons.push("本次没有可自动核对的预算或最低内存条件");
+    const kind = checks.some(check => check.kind === "outside") ? "outside"
+      : !checks.length || checks.some(check => check.kind === "unknown") ? "unknown" : "meets_known";
+    return { card, reasons, kind, checks };
   });
 }
 export function impactSummary(data: ProjectOverview, proposal: GoalProposal) {

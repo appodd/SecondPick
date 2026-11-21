@@ -120,6 +120,11 @@ def protected_playwright(factory, state, *, browser_channel=None, safety=None):
                 await safety.install(context)
             return context
 
+        async def close(self, **kwargs):
+            if safety:
+                await safety.wait_for_observation()
+            return await self.native.close(**kwargs)
+
     class BrowserType:
         def __init__(self, native):
             self.native = native

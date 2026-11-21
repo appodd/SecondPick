@@ -16,9 +16,10 @@ import { VisualEvidence } from "./VisualEvidence";
 import { useProjectAgent } from "../projects/ProjectAgent";
 import { visualQuestionScope } from "./visualQuestion";
 
-export function ListingEvidencePanel({ evidence, onClose, taskId, imageUrls = [], imagesComplete = false, project, task, sellerResearch, marketReference, beforeQuestion }: {
+export function ListingEvidencePanel({ evidence, onClose, taskId, imageUrls = [], imagesComplete = false, project, task, sellerResearch, marketReference, beforeQuestion, supplemental = false }: {
   evidence: ListingEvidence; onClose?: () => void; taskId?: number; imageUrls?: string[]; imagesComplete?: boolean;
   project?: ProjectOverview; task?: TaskDetail; sellerResearch?: ReactNode; marketReference?: () => void;beforeQuestion?:()=>void;
+  supplemental?: boolean;
 }) {
   useLocale();
   const [expandedTitle, setExpandedTitle] = useState<number>();
@@ -32,8 +33,8 @@ export function ListingEvidencePanel({ evidence, onClose, taskId, imageUrls = []
   const statements = evidence.user_statements ?? [];
   const price = evidenceText(evidence.price_text);
   const priceLabel = evidence.current_quote && !evidence.current_quote.valid ? "价格待确认" : price ? (/^\d+(\.\d+)?$/.test(price) ? `¥${price}` : price) : evidence.price_value !== null && Number.isFinite(evidence.price_value) ? `¥${evidence.price_value.toLocaleString("zh-CN")}` : "价格待确认";
-  return <section className="listing-evidence" aria-labelledby="listing-evidence-title">
-    <div className="inspector-section-heading">
+  return <section className="listing-evidence" aria-labelledby={supplemental ? undefined : "listing-evidence-title"} aria-label={supplemental ? t("补充商品证据") : undefined}>
+    {!supplemental && <><div className="inspector-section-heading">
       <p>{t("商品详情 · 选购辅助")}</p><h2 id="listing-evidence-title" className={expandedTitle === evidence.listing_id ? "" : "le-title-collapsed"}>{evidenceText(evidence.title) ?? t("商品名称待补充")}</h2>
       {evidence.title.length > 85 ? <button className="le-title-toggle" aria-expanded={expandedTitle === evidence.listing_id} onClick={() => setExpandedTitle(expandedTitle === evidence.listing_id ? undefined : evidence.listing_id)}>{expandedTitle === evidence.listing_id ? t("收起长标题") : t("显示完整标题")}</button> : null}
       {onClose && <button type="button" className="icon-button inspector-close" aria-label={t("关闭商品证据")} title={t("关闭商品证据")} onClick={onClose}><X size={18} aria-hidden="true" /></button>}
@@ -48,11 +49,12 @@ export function ListingEvidencePanel({ evidence, onClose, taskId, imageUrls = []
       <a href={evidence.url} rel="noreferrer" target="_blank">{t("打开原始商品链接 ↗")}</a>
       {marketReference ? <button onClick={marketReference}>{t("查看行情参考")}</button> : null}
     </div>
+    </>}
 
     <ListingResearchSummary evidence={evidence} project={project} task={task} />
-    {taskId !== undefined && project ? <VisualEvidence key={`visual-${taskId}-${evidence.listing_id}`} taskId={taskId} listingId={evidence.listing_id} onQuestion={agent.data ? o=>{beforeQuestion?.();agent.open(visualQuestionScope(o));} : undefined} /> : null}
-    <MarketReferenceSummary reference={project?.market?.references[String(evidence.listing_id)]} compact />
-    {questions.length ? <section className="inspector-block"><h3>{t("建议向卖家确认")}</h3><ul className="compact-list">{questions.map(question => <li key={question}>{question}</li>)}</ul><p className="muted">{t("信息待核实，不代表商品不合格。")}</p></section> : null}
+    {!supplemental && taskId !== undefined && project ? <VisualEvidence key={`visual-${taskId}-${evidence.listing_id}`} taskId={taskId} listingId={evidence.listing_id} onQuestion={agent.data ? o=>{beforeQuestion?.();agent.open(visualQuestionScope(o));} : undefined} /> : null}
+    {!supplemental && <MarketReferenceSummary reference={project?.market?.references[String(evidence.listing_id)]} compact />}
+    {!supplemental && questions.length ? <section className="inspector-block"><h3>{t("建议向卖家确认")}</h3><ul className="compact-list">{questions.map(question => <li key={question}>{question}</li>)}</ul><p className="muted">{t("信息待核实，不代表商品不合格。")}</p></section> : null}
     {taskId !== undefined ? <CandidateChecks key={`${taskId}:${evidence.listing_id}`} taskId={taskId} listingId={evidence.listing_id} /> : null}
 
     <section className="inspector-block" aria-label={t("商品详细信息")}><div className="le-section-heading"><h3>{t("商品详细信息")}</h3><EvidenceStatus status={evidence.detail_status} /></div>

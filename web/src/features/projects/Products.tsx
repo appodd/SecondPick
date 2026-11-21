@@ -2,7 +2,7 @@ import { uiText, t, useLocale } from '../../i18n';
 import {AutoCoverCache} from './AutoCoverCache';
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Search, Bookmark, ArrowUpRight, Columns3 } from "lucide-react";
+import { Search, ArrowUpRight, Columns3 } from "lucide-react";
 import { projectApi, type ProjectOverview } from "../../api/projectClient";
 import { Panel, label, price, ProductThumbnail } from "./projectUi";
 import { productInsights, matchLabels, aiLabels } from "./productInsights";
@@ -17,6 +17,7 @@ import { filteredProducts, productAgentScope } from "./agentContext";
 import { EvidenceChanges } from "./EvidenceChanges";
 import { optionalProductColumns, productColumns, type ProductColumn } from "./productColumns";
 import "./shopping-workbench.css";
+import { ListingFavoriteButton } from "./ListingFavoriteButton";
 
 export function Products({
   data,
@@ -29,14 +30,14 @@ export function Products({
   data: ProjectOverview;
   selected: number[];
   setSelected: (ids: number[]) => void;
-  select: (id: number) => void;
+  select: (id: number, sequence?: number[]) => void;
   action: (fn: () => Promise<unknown>) => Promise<void>;
   busy: boolean;
 }) {
   useLocale();
   const [params, setParams] = useSearchParams();
   const agent = useProjectAgent();
-  const navigate=useNavigate(),favoriteLock=useRef(false);
+  const navigate=useNavigate();
   const [filtersOpen,setFiltersOpen]=useState(false);
   const fieldPicker = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
@@ -90,10 +91,10 @@ export function Products({
   const pageCount = Math.ceil(rows.length / 40);
   const page = Math.min(Number.isSafeInteger(requestedPage) && requestedPage >= 0 ? requestedPage : 0, Math.max(0, Math.ceil(rows.length / 40) - 1));
   const visible = rows.slice(page * 40, page * 40 + 40);
+  const openListing = (id: number) => select(id, rows.map(card => card.listing_id));
   const selected = selection.filter(id => rows.some(card => card.listing_id === id));
   useEffect(() => { if (selected.length !== selection.length) setSelected(selected); }, [rows, selection, setSelected]);
   const selectedMissing=selected.some(id=>!data.cards.some(card=>card.listing_id===id));
-  async function favorite(id:number){if(favoriteLock.current||busy)return;favoriteLock.current=true;try{await action(()=>projectApi.favorite(data.project.id,id,!data.favorites.includes(id)))}finally{favoriteLock.current=false}}
   function compareSelected(){if(selected.length<2||selected.length>4||selectedMissing)return;navigate(contextual(`/projects/${data.project.id}?view=shortlist&compare=${selected.join(',')}`))}
   function toggle(id: number) {
     setSelected(
@@ -196,14 +197,14 @@ export function Products({
               <button
                 className="sp-card-image"
                 aria-label={t("查看 {0} 的图片与详情", [card.title])}
-                onClick={() => select(card.listing_id)}
+                onClick={() => openListing(card.listing_id)}
               >
                 <ProductThumbnail card={card} large />
               </button>
               <button
                 className="sp-title-button"
                 title={card.title}
-                onClick={() => select(card.listing_id)}
+                onClick={() => openListing(card.listing_id)}
               >
                 {card.title}
               </button>
@@ -216,7 +217,7 @@ export function Products({
               {show('repair')?<p>{t("维修等情况需在商品证据中核实")}</p>:null}
               {show('source')?<p>{t("采集来源：")}{card.source_run_ids.map(id=>`#${id}`).join(', ')||t("待确认")}</p>:null}
               <ResearchCell card={card} insight={insights.items.get(card.listing_id)!} compact />
-              <div className="ux2-product-actions"><button onClick={()=>select(card.listing_id)}>{t("查看详情")}{" "}<ArrowUpRight size={13}/></button><button disabled={busy} aria-label={t("{0}商品 #{1}", [data.favorites.includes(card.listing_id)?t('取消收藏'):t('收藏'), card.listing_id])} onClick={()=>void favorite(card.listing_id)}><Bookmark size={14} fill={data.favorites.includes(card.listing_id)?'currentColor':'none'}/>{data.favorites.includes(card.listing_id)?t("已收藏"):t("收藏")}</button></div>
+              <div className="ux2-product-actions"><button onClick={()=>openListing(card.listing_id)}>{t("查看详情")}{" "}<ArrowUpRight size={13}/></button><ListingFavoriteButton projectId={data.project.id} listingId={card.listing_id} saved={data.favorites.includes(card.listing_id)} busy={busy} action={action}/></div>
             </Panel>
           ))}
         </div>
@@ -276,7 +277,7 @@ export function Products({
                     <button
                       className="sp-product-cell"
                       title={card.title}
-                      onClick={() => select(card.listing_id)}
+                      onClick={() => openListing(card.listing_id)}
                     >
                       <ProductThumbnail card={card} />
                       <span>
@@ -295,9 +296,9 @@ export function Products({
                     <ResearchCell card={card} insight={insights.items.get(card.listing_id)!} compact />
                   </td>
                   {show('condition')?<td>{card.search_condition??t("未知")}</td>:null}
-                  {show('repair')?<td><button onClick={()=>select(card.listing_id)}>{t("查看证据")}</button></td>:null}
+                  {show('repair')?<td><button onClick={()=>openListing(card.listing_id)}>{t("查看证据")}</button></td>:null}
                   {show('source')?<td>{card.source_run_ids.map(id=>`#${id}`).join(', ')||t("来源待确认")}</td>:null}
-                  <td><div className="ux2-product-actions"><button onClick={()=>select(card.listing_id)} aria-label={t("查看商品 #{0} 详情", [card.listing_id])}>{t("详情")}</button><button disabled={busy} aria-label={t("{0}商品 #{1}", [data.favorites.includes(card.listing_id)?t('取消收藏'):t('收藏'), card.listing_id])} onClick={()=>void favorite(card.listing_id)}><Bookmark size={14} fill={data.favorites.includes(card.listing_id)?'currentColor':'none'}/></button></div></td>
+                  <td><div className="ux2-product-actions"><button onClick={()=>openListing(card.listing_id)} aria-label={t("查看商品 #{0} 详情", [card.listing_id])}>{t("详情")}</button><ListingFavoriteButton projectId={data.project.id} listingId={card.listing_id} saved={data.favorites.includes(card.listing_id)} busy={busy} action={action} iconOnly/></div></td>
                 </tr>
               ))}
             </tbody>

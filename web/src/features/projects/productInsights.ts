@@ -2,7 +2,7 @@ import { ui } from "../../i18n";
 import type { ProjectCard, ProjectOverview } from "../../api/projectClient";
 import type { AssessmentBatch } from "../../api/types";
 import type { StatusValue } from "../../components/status/statusModel";
-import { initialGoalProposal } from "./goalImpact";
+import { initialGoalProposal, type ConditionCheck } from "./goalImpact";
 import { productConditions } from "./productConditions";
 import { candidateIds } from "./reportCandidates";
 import { assessmentBasis } from "../conversation/matchEvidence";
@@ -15,6 +15,7 @@ export type AiKind = keyof typeof aiLabels;
 type Assessment = AssessmentBatch["result"]["assessments"][number];
 export interface ProductInsight {
   match: MatchKind; reason: string; detail: string; status: StatusValue;
+  conditions?: ConditionCheck[];
   candidate: boolean; assessment?: Assessment; criteria?: AssessmentBatch["result"]["criteria"]; ai: AiKind; aiDetail: string;
 }
 export interface ProductInsights {
@@ -69,7 +70,8 @@ export function productInsights(data: ProjectOverview, sourceReady = true): Prod
       : card.research_state === "evaluated" ? "当前版本已逐项分析，但概览仅提供最近30次执行，未读到此商品的具体判断；可打开商品详情查看已有研究。"
       : "没有可展示的当前逐项判断；批次概述、排队或被规则排除均不代表 AI 推荐。";
     counts[match]++;
-    items.set(card.listing_id, { match, reason, detail, status: { kind: match === "meets" ? "ready" : match === "outside" ? "attention" : "unknown", label: matchCopy[match], reason: detail }, candidate, assessment, criteria: criteria.get(card.listing_id), ai, aiDetail });
+    items.set(card.listing_id, { match, reason, detail, status: { kind: match === "meets" ? "ready" : match === "outside" ? "attention" : "unknown", label: matchCopy[match], reason: detail },
+      conditions: version === null ? undefined : impact.checks, candidate, assessment, criteria: criteria.get(card.listing_id), ai, aiDetail });
   }
   return { items, total: items.size, counts, candidateCount: [...items.values()].filter(item => item.candidate).length, version, reportConfirmed };
 }

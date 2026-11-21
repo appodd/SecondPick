@@ -18,7 +18,15 @@ export function serviceStates(setup?: SetupStatus, browser?: BrowserStatus, engi
     : setup.environment.every(check => check.ok) ? { label: "检查通过", tone: "good", detail: "配置与数据库检查通过；不代表浏览器或采集服务已就绪。" }
     : { label: "需要处理", tone: "warn", detail: "部分本地环境检查未通过，请查看诊断并修复。" };
   const xianyu: ServiceState = !browser ? { label: "未知", tone: "unknown", detail: "未取得闲鱼连接状态，请重试读取。" }
-    : browser.manual_requirement?.required ? { label: browser.manual_requirement.reason === 'verification_required' ? "需要完成闲鱼安全验证" : "需要人工登录验证", tone: 'warn', detail: "安全限制尚未解除。仅打开、取消或关闭登录窗口不会解除限制；需本人验证成功并保存新快照。" }
+    : browser.manual_requirement?.required ? {
+      label: browser.manual_requirement.reason === 'verification_inconclusive' ? "疑似安全验证，待人工检查"
+        : browser.manual_requirement.reason === 'verification_required' ? "需要完成闲鱼安全验证"
+        : browser.manual_requirement.reason === 'login_required' ? "需要重新登录" : "需要人工登录验证",
+      tone: 'warn',
+      detail: browser.manual_requirement.reason === 'verification_inconclusive'
+        ? "尚未确认是否触发安全验证。采集已暂停，请检查当前闲鱼页面并验证连接。"
+        : "安全限制尚未解除。仅打开、取消或关闭登录窗口不会解除限制；需本人验证成功并保存新快照。",
+    }
     : browser.session_check?.phase === 'checking' ? { label: "正在检查已保存的登录状态", tone: 'unknown', kind: 'running', detail: "仅检查已保存会话，不会启动商品采集或恢复监控。" }
     : browser.session_check?.phase === 'verification_required' ? { label: "需要完成闲鱼安全验证", tone: 'warn', detail: "平台要求人工安全验证。自动检查已停止，请本人登录并验证后再明确恢复监控。" }
     : browser.auth_status === "invalid" || browser.session_check?.phase === 'invalid' ? { label: "需要重新登录", tone: "warn", detail: "后端记录登录失效；新采集和补抓可能受限，已有数据仍可查看。" }

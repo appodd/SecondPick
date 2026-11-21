@@ -29,7 +29,7 @@ test("saved first images render in both views and preview without closing the ev
   await page.getByRole("button", { name: "卡片", exact: true }).click();
   await expect(page.locator(".sp-card-image img").first()).toHaveAttribute("src", /first.svg/);
   await page.locator(".sp-card-image").first().click();
-  const evidence = page.getByRole("dialog", { name: "商品与卖家证据" });
+  const evidence = page.getByRole("dialog", { name: "商品详情", exact: true });
   await evidence.getByRole("button", { name: "放大商品首图" }).click();
   const viewer = page.getByRole("dialog", { name: "商品图片预览" });
   await expect(viewer).toBeVisible();

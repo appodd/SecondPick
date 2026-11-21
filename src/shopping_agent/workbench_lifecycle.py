@@ -80,6 +80,7 @@ class ConsoleJournal(ConsoleLog):
         # Console text is explicitly separate from structured lifecycle fields.
         payload = json.dumps(dict(at=now(), text=line), ensure_ascii=True)
         self.journal.handler.handle(logging.LogRecord('console', logging.INFO, '', 0, payload, (), None))
+        return line
 
     def close(self):
         self.journal.close()
@@ -101,9 +102,9 @@ class LineStream:
 
     def _flush_line(self):
         if self.pending:
-            self.journal.write(self.pending.rstrip('\n'))
+            line = self.journal.write(self.pending.rstrip('\n'))
             if self.original:
-                self.original.write(scrub(self.pending))
+                self.original.write(line + ('\n' if self.pending.endswith('\n') else ''))
                 self.original.flush()
             self.pending = ''
 

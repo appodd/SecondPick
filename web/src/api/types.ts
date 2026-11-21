@@ -299,6 +299,7 @@ export interface CandidateFieldSemantics {
 
 export interface CandidateSummary {
   current_quote?: import("./projectClient").CurrentQuote | null;
+  external_source?: { type: "external_monitor"; seller_profile?: Record<string, string> } | null;
   listing_id: number;
   source_run_ids: number[];
   url: string;

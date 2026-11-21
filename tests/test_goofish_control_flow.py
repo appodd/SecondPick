@@ -104,7 +104,7 @@ def test_control_failure_exits_before_third_item_and_next_page(mode, error):
     assert not any(len(s) == 1 for s in sleeps)  # No delayed "exit" sleep.
     if mode in {"dialog", "dialog_timeout", "middleware"}:
         code, fields = reports[0]
-        assert code == "verification_required"
+        assert code == "verification_inconclusive"
         assert fields["widget"]["widget_selector"] == (
             "div.J_MIDDLEWARE_FRAME_WIDGET" if mode == "middleware" else "div.baxia-dialog-mask"
         )

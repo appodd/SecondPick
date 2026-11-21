@@ -1,4 +1,6 @@
 import { t, useLocale } from "../../i18n";
+import { useState, type ReactNode } from "react";
+import { ImagePlus } from "lucide-react";
 import { VisualActions } from "./VisualActions";
 import { VisualInvestigationEntry } from "./VisualInvestigation";
 import { ObservationReview } from "./ObservationReview";
@@ -33,19 +35,29 @@ const freshnessReasons:Record<string,string>={
   valid_uncertainty_not_positive_evidence:"只记录看不清或未展示，不作为符合条件的依据"
 };
 
-export function VisualEvidence({taskId,listingId,studyId,referencedByStudy,onQuestion}:{taskId:number;listingId?:number;studyId?:number;referencedByStudy?:number;onQuestion?:(o:VisualObservation)=>void}) {
+export function VisualEvidence({taskId,listingId,studyId,referencedByStudy,onQuestion,compact=false}:{taskId:number;listingId?:number;studyId?:number;referencedByStudy?:number;onQuestion?:(o:VisualObservation)=>void;compact?:boolean}) {
   useLocale();
+  const [open, setOpen] = useState(false);
   const base=`/api/projects/${taskId}/listings/${listingId}`;
   const query=useQuery({queryKey:["visual-evidence",taskId,listingId,studyId],retry:false,
     queryFn:()=>request<VisualView>(studyId?`/api/projects/${taskId}/visual-studies/${studyId}`:`${base}/visual-evidence`),staleTime:0});
   const data=query.data;
-  if(query.isLoading)return <section className="inspector-block"><h3>{t("图片观察与审批")}</h3><p role="status">{t("正在读取本地视觉证据…")}</p></section>;
-  if(query.error||!data||!Array.isArray(data.images)||!Array.isArray(data.observations))return <section className="inspector-block"><h3>{t("图片观察与审批")}</h3><p role="status">{t("视觉证据暂不可用；原文字研究不受影响。")}</p></section>;
+  const available = !query.error && data && Array.isArray(data.images) && Array.isArray(data.observations);
+  function panel(content?: ReactNode) {
+    return compact ? <details className="sp-listing-visual" onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary><ImagePlus size={16} aria-hidden="true"/>{t(available && data.execution_enabled ? "分析图片" : "查看图片分析")}
+        <small>{query.isLoading ? t("读取状态…") : !available ? t("视觉证据暂不可用") : !data.execution_enabled ? t("视觉执行已关闭") : !data.approval_allowed ? t("暂不能发起审批") : null}</small>
+      </summary>{open && content}
+    </details> : content;
+  }
+  if (compact && !open) return panel();
+  if(query.isLoading)return panel(<section className="inspector-block"><h3>{t("图片观察与审批")}</h3><p role="status">{t("正在读取本地视觉证据…")}</p></section>);
+  if(!available)return panel(<section className="inspector-block"><h3>{t("图片观察与审批")}</h3><p role="status">{t("视觉证据暂不可用；原文字研究不受影响。")}</p></section>);
   const imageUrl=(media:number,hash:string)=>`/api/projects/${taskId}/listings/${data.listing_id}/visual-images/${media}?sha256=${encodeURIComponent(hash)}`;
   const resolvedBase=`/api/projects/${taskId}/listings/${data.listing_id}`;
   const validated=validObservations(data,taskId,listingId);
   const observations=validated.filter(o=>referencedByStudy===undefined || o.references?.some(r=>r.study_id===referencedByStudy));
-  return <section className="inspector-block visual-evidence" aria-label={t("图片观察与审批")}>
+  return panel(<section className="inspector-block visual-evidence" aria-label={t("图片观察与审批")}>
     <h3>{t("图片观察与审批")}</h3><p>{t("卖家声明、未检查图片、AI 图片观察与独立核验是不同证据。AI 看图不等于实物已核验。")}</p>
     {!studyId&&referencedByStudy===undefined&&listingId!==undefined?<VisualInvestigationEntry taskId={taskId} listingId={listingId}/>:null}
     {referencedByStudy!==undefined?<p>{t("仅列出研究 #")}{referencedByStudy} {" "}{t("实际引用且当前可追溯的观察；原始判断保留，失效来源不会补造成有效证据。")}</p>:null}
@@ -76,5 +88,5 @@ export function VisualEvidence({taskId,listingId,studyId,referencedByStudy,onQue
       {data.images.filter(i=>!validated.some(o=>o.media_id===i.media_id && o.freshness==='fresh' && o.review_state==='accepted')).map(i=><p key={i.media_id}><a href={imageUrl(i.media_id,i.sha256)} target="_blank" rel="noreferrer">{t("本地图片 #")}{i.media_id}</a> · {i.width}×{i.height} · <code>{i.sha256}</code></p>)}</details>:null}
     {data.failures?.map(f=><p key={f.study_id}>{t("研究 #")}{f.study_id}：{f.reason}</p>)}
     {!studyId&&referencedByStudy===undefined?<VisualActions key={`${taskId}:${listingId}`} data={data} base={resolvedBase} refresh={()=>{void query.refetch();}}/>:null}
-  </section>;
+  </section>);
 }

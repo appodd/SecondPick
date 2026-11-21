@@ -26,7 +26,7 @@ test('P2 paused changes, completed item, report pending, scoped drawer without m
  await page.goto('/projects/10?view=shortlist');
  await expect(page.getByRole('region',{name:'候选来源与新鲜度'})).toContainText('目标或证据已变化');
  await page.goto('/projects/10?view=products');await page.locator('button.sp-product-cell').first().click();
- const drawer=page.getByRole('dialog',{name:'商品与卖家证据'});
+ const drawer=page.getByRole('dialog',{name:'商品详情',exact:true});
  await expect(drawer).toContainText('商品详情');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
  expect(writes).toBe(0);

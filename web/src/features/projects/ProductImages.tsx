@@ -33,7 +33,7 @@ function PreviewImage({ src, title, zoom }: { src: string; title: string; zoom: 
   return <img src={src} alt={title} referrerPolicy="no-referrer" style={{ width: `${zoom * 100}%`, maxHeight: zoom === 1 ? "70vh" : undefined }} onError={() => setFailed(true)} />;
 }
 
-export function ProductGallery({ images, title, complete = false, state, sourceCount, onRefresh }: { images: string[]; title: string; complete?: boolean;state?:string;sourceCount?:number;onRefresh?:()=>void }) {
+export function ProductGallery({ images, title, complete = false, state, sourceCount, onRefresh, compact = false }: { images: string[]; title: string; complete?: boolean;state?:string;sourceCount?:number;onRefresh?:()=>void;compact?:boolean }) {
   useLocale();
   const urls = [...new Set(images.map(imageSource).filter((url): url is string => !!url))];
   const [index, setIndex] = useState(0);
@@ -43,16 +43,18 @@ export function ProductGallery({ images, title, complete = false, state, sourceC
   useEffect(() => () => dialog.current?.close(), []);
   function open(next: number) { setIndex(next); setZoom(1); dialog.current?.showModal(); }
   function move(delta: number) { setIndex((active + delta + urls.length) % urls.length); setZoom(1); }
-  return <section className="sp-gallery" aria-label={t("商品图片")}>
-    <div className="sp-between"><h3>{t("商品图片")}</h3><span>{urls.length} {" "}{t("张可浏览")}{sourceCount!==undefined?t(" · {0} 条已存来源", [sourceCount]):''}</span></div>
+  return <section className={compact ? "sp-gallery sp-gallery-compact" : "sp-gallery"} aria-label={t("商品图片")}>
+    {!compact && <><div className="sp-between"><h3>{t("商品图片")}</h3><span>{urls.length} {" "}{t("张可浏览")}{sourceCount!==undefined?t(" · {0} 条已存来源", [sourceCount]):''}</span></div>
     {state==='waiting'||state==='preparing'?<p className="sp-photo-note" role="status">{state==='waiting'?t("封面等待后台准备"):t("正在准备一张封面")}{t("；不调用 AI，无需逐件确认。")}</p>:null}
     {state==='source_missing'?<p className="sp-photo-note">{t("来源未提供可用商品图片，或历史采集未保存商品图片来源；不是图片加载失败。不会自动补抓历史商品。")}</p>:!urls.length&&sourceCount&&!['waiting','preparing'].includes(state??'')?<p className="sp-photo-note">{t("已保存图片链接，尚无可浏览缓存。可单独授权准备图片；不需要启用视觉模型。")}</p>:null}
     {sourceCount!==undefined&&sourceCount>urls.length&&urls.length>0?<p className="sp-photo-note">{t("其余")}{" "}{sourceCount-urls.length} {" "}{t("条来源尚未准备或缓存不可用；不代表 AI 已查看。")}</p>:null}
     {!complete ? <p className="sp-photo-note">{t("当前接口仅提供首图，完整图片列表尚未接入。")}</p> : null}
-    {urls.length ? <><button className="sp-gallery-main" aria-label={t("放大商品首图")} onClick={() => open(0)}><ProductImage src={urls[0]} title={title} large contain /><span><ZoomIn size={14} /> {" "}{t("点击预览与放大")}</span></button>
-      {urls.length > 1 ? <div className="sp-gallery-strip">{urls.map((src, i) => <button key={src} aria-label={t("预览第 {0} 张商品图片", [i + 1])} onClick={() => open(i)}><ProductImage src={src} title={t("{0} · 图片 {1}", [title, i + 1])} /></button>)}</div> : null}</>
+    </>}
+    {urls.length ? <><button className="sp-gallery-main" aria-label={t("放大商品首图")} onClick={() => open(0)}><ProductImage src={urls[0]} title={title} large contain />
+      {compact ? <span className="sp-gallery-count" aria-hidden="true">1/{urls.length}</span> : <span><ZoomIn size={14} /> {" "}{t("点击预览与放大")}</span>}</button>
+      {!compact && urls.length > 1 ? <div className="sp-gallery-strip">{urls.map((src, i) => <button key={src} aria-label={t("预览第 {0} 张商品图片", [i + 1])} onClick={() => open(i)}><ProductImage src={src} title={t("{0} · 图片 {1}", [title, i + 1])} /></button>)}</div> : null}</>
       : <ProductImage title={title} large state={state} />}
-    {onRefresh?<button onClick={onRefresh}>{t("重新检查图片缓存")}</button>:null}
+    {onRefresh&&!compact?<button onClick={onRefresh}>{t("重新检查图片缓存")}</button>:null}
     <dialog className="sp-image-viewer" ref={dialog} aria-label={t("商品图片预览")} onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }} onCancel={event => { event.preventDefault(); dialog.current?.close(); }}
       onKeyDown={event => {
         event.stopPropagation();

@@ -29,7 +29,7 @@ def fixture(tmp_path):
 @pytest.mark.parametrize('phase,reason,expected', [
     ('verified', 'positive_account_evidence', 'verified'),
     ('invalid', 'session_expired', 'invalid'),
-    ('verification_required', 'platform_verification', 'invalid'),
+    ('verification_required', 'platform_verification', 'unknown'),
     ('unknown', 'requests_blocked', 'unknown'),
 ])
 def test_saved_credentials_and_conservative_results_preserve_snapshot(tmp_path, phase, reason, expected):
@@ -153,7 +153,7 @@ def test_recent_manual_verification_is_reused_before_explicit_recheck(tmp_path, 
         await verifier.task
         assert calls == [payload]
         status = store.status()
-        assert status['auth_status'] == 'invalid'
+        assert status['auth_status'] == ('invalid' if later_result == 'invalid' else 'unknown')
         assert status['session_check']['phase'] == later_result
         assert status['manual_requirement']['required'] == (later_result == 'verification_required')
         assert source.read_bytes() == snapshot
@@ -196,7 +196,7 @@ def test_snapshot_read_failure_after_security_signal_does_not_erase_rejection(tm
         source.write_text('changed by the synthetic test, not by the verifier')
         return 'verification_required', 'platform_verification'
     asyncio.run(module.SavedSessionVerifier(store, check=check).run())
-    assert store.status()['auth_status'] == 'invalid'
+    assert store.status()['auth_status'] == 'unknown'
     assert store.status()['session_check']['phase'] == 'verification_required'
 
 

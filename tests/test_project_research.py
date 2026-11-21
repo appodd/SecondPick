@@ -274,7 +274,8 @@ def test_pause_research_does_not_pause_collection(research):
 
 def test_project_routes_use_real_store_and_require_confirmation(tmp_path):
     config=tmp_path/'config.toml'
-    config.write_text(f'database_path="{(tmp_path/"app.sqlite").as_posix()}"\n',encoding='utf-8')
+    config.write_text(f'database_path="{(tmp_path/"app.sqlite").as_posix()}"\n'
+                      f'browser_profile_dir="{(tmp_path/"profile").as_posix()}"\n', encoding='utf-8')
     app=create_app(config,tmp_path/'settings.json')
     app.state.codex_runtime=Runtime()
     with TestClient(app,base_url='http://127.0.0.1') as client:
@@ -366,7 +367,8 @@ def test_incremental_report_keeps_prior_basis_and_favorites(research):
 
 def test_ai_drafts_are_editable_payloads_without_creation_side_effects(tmp_path):
     config=tmp_path/'config.toml'
-    config.write_text(f'database_path="{(tmp_path/"app.sqlite").as_posix()}"\n',encoding='utf-8')
+    config.write_text(f'database_path="{(tmp_path/"app.sqlite").as_posix()}"\n'
+                      f'browser_profile_dir="{(tmp_path/"profile").as_posix()}"\n', encoding='utf-8')
     app=create_app(config,tmp_path/'settings.json')
     runtime=Runtime()
     def run(query,**kwargs):
@@ -395,7 +397,8 @@ def test_ai_drafts_are_editable_payloads_without_creation_side_effects(tmp_path)
 @pytest.mark.parametrize('failure', ['action_request', 'invalid_json', 'invalid_limits'])
 def test_monitor_draft_rejects_bad_results_without_starting_or_changing_anything(tmp_path, failure):
     config = tmp_path/'config.toml'
-    config.write_text(f'database_path="{(tmp_path/"app.sqlite").as_posix()}"\n', encoding='utf-8')
+    config.write_text(f'database_path="{(tmp_path/"app.sqlite").as_posix()}"\n'
+                      f'browser_profile_dir="{(tmp_path/"profile").as_posix()}"\n', encoding='utf-8')
     app = create_app(config, tmp_path/'settings.json')
     runtime = Runtime()
     requests = []
@@ -486,6 +489,105 @@ def test_window_metadata_failure_pauses_saved_native_config(research,monkeypatch
     assert research.monitors.list(research.task_id)[0]['state']=='paused'
     with original() as conn:
         assert conn.execute('SELECT COUNT(*) FROM windows').fetchone()[0]==0
+
+
+@pytest.mark.parametrize("failure", ["scope", "commit"])
+def test_rerun_failure_never_publishes_a_claimable_monitor(research, failure):
+    import sqlite3
+
+    scope = dict(keyword='MacBook', max_pages=1, max_items=5, interval_seconds=60, collect_seller_profiles=False)
+    mid = research.create_window(research.task_id, 'once', 'once', None, scope)['monitor_id']
+    assert research.monitors.claim_due()['id'] == mid
+    research.monitors.finish(mid, dict(imported=0, error_code=None))
+    research.settle_windows()
+    with research.source_db() as conn:
+        conn.execute("UPDATE monitors SET initial_search_retry_used=1 WHERE id=?", (mid,))
+    before = research.monitors.list(research.task_id)[0]
+    with research.db() as conn:
+        # The deferred FK fails only when SQLite tries to commit both files.
+        conn.execute("CREATE TABLE invalid_scope(window_id REFERENCES window_runs(id) DEFERRABLE INITIALLY DEFERRED)")
+        statement = ("SELECT RAISE(ABORT, 'scope write failed')" if failure == "scope"
+                     else "INSERT INTO invalid_scope VALUES(-1)")
+        conn.execute(f"CREATE TRIGGER fail_rerun AFTER INSERT ON window_run_scopes BEGIN {statement}; END")
+        original_runs = [tuple(row) for row in conn.execute("SELECT * FROM window_runs")]
+    with pytest.raises(sqlite3.IntegrityError):
+        research.rerun_window(research.task_id, mid)
+    assert research.monitors.claim_due() is None
+    assert research.monitors.list(research.task_id)[0] == before
+    with research.source_db() as conn:
+        assert conn.execute("SELECT initial_search_retry_used FROM monitors WHERE id=?", (mid,)).fetchone()[0] == 1
+    with research.db() as conn:
+        assert [tuple(row) for row in conn.execute("SELECT * FROM window_runs")] == original_runs
+        conn.execute("DROP TRIGGER fail_rerun")
+    rerun = research.rerun_window(research.task_id, mid)
+    with research.source_db() as conn:
+        assert conn.execute("SELECT initial_search_retry_used FROM monitors WHERE id=?", (mid,)).fetchone()[0] == 0
+    with research.db() as conn:
+        assert conn.execute("SELECT 1 FROM window_run_scopes WHERE run_id=?", (rerun["id"],)).fetchone()
+    assert research.monitors.claim_due()["id"] == mid
+    assert research.monitors.claim_due() is None
+
+
+def test_rerun_rechecks_manual_guard_inside_the_transaction(research):
+    from shopping_agent.browser.auth_guard import require_manual
+
+    scope = dict(keyword='MacBook', max_pages=1, max_items=5, interval_seconds=60, collect_seller_profiles=False)
+    mid = research.create_window(research.task_id, 'once', 'once', None, scope)['monitor_id']
+    research.monitors.claim_due()
+    research.monitors.finish(mid, dict(imported=0, error_code=None))
+    research.settle_windows()
+    with research.source_db() as conn:
+        require_manual(conn, reason="verification_inconclusive", source="monitor_result")
+    with pytest.raises(ValueError, match="安全限制"):
+        research.rerun_window(research.task_id, mid)
+    with research.db() as conn:
+        assert conn.execute("SELECT count(*) FROM window_runs").fetchone()[0] == 1
+    assert research.monitors.claim_due() is None
+
+
+def test_concurrent_claim_waits_for_rerun_window_commit(research, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    import shopping_agent.project_research as module
+
+    scope = dict(keyword='MacBook', max_pages=1, max_items=5, interval_seconds=60, collect_seller_profiles=False)
+    mid = research.create_window(research.task_id, 'once', 'once', None, scope)['monitor_id']
+    research.monitors.claim_due()
+    research.monitors.finish(mid, dict(imported=0, error_code=None))
+    research.settle_windows()
+    entered, release, claiming = Event(), Event(), Event()
+    original = module.connect
+
+    def hold_publication():
+        entered.set()
+        return int(release.wait(5))
+
+    def connect_for_rerun(path):
+        conn = original(path)
+        conn.create_function("hold_publication", 0, hold_publication)
+        conn.execute("""CREATE TEMP TRIGGER hold_rerun AFTER INSERT ON main.window_run_scopes
+            WHEN hold_publication()=0 BEGIN SELECT RAISE(ABORT, 'test wait timed out'); END""")
+        return conn
+
+    def claim():
+        claiming.set()
+        monitor = research.monitors.claim_due()
+        with research.db() as conn:
+            window = conn.execute("SELECT id FROM window_runs WHERE monitor_id=? AND state='running'", (mid,)).fetchone()
+        return monitor["id"], window["id"]
+
+    monkeypatch.setattr(module, "connect", connect_for_rerun)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        rerun = pool.submit(research.rerun_window, research.task_id, mid)
+        try:
+            assert entered.wait(5)
+            assert research.monitors.list(research.task_id)[0]["state"] == "stopped"
+            claimant = pool.submit(claim)
+            assert claiming.wait(5) and not claimant.done()
+        finally:
+            release.set()
+        assert claimant.result(timeout=5) == (mid, rerun.result(timeout=5)["id"])
+    assert research.monitors.claim_due() is None
 
 
 def consume_summary_followup(store):

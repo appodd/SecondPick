@@ -129,7 +129,7 @@ for (const display of ["table", "cards"]) test(`${display} product context resto
   const before = await page.evaluate(() => window.scrollY);
   expect(before).toBeGreaterThan(100);
   await product.click();
-  const detail = page.getByRole("dialog", { name: "商品与卖家证据", exact: true });
+  const detail = page.getByRole("dialog", { name: "商品详情", exact: true });
   await detail.getByRole("button", { name: /查看行情参考/ }).click();
   await expect(page.getByRole("heading", { name: /市场行情参考/ })).toBeVisible();
   await page.reload();

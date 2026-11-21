@@ -58,10 +58,12 @@ test("compact multi-task list separates schedule, execution and native-only reco
   const fixture = await scenario(page);
   await page.goto("/projects/10?view=monitors");
   const rows = page.locator(".mt-task-row");
+  await expect(page.getByText(/^商品封面缓存/)).toHaveCount(0);
   await expect(page.getByRole("button", { name: /快捷操作$/ })).toHaveCount(0);
   await expect(rows).toHaveCount(6);
   await expect(page.getByText("2 个调度启用", { exact: true })).toBeVisible();
   await expect(page.getByText("1 个正在采集", { exact: true })).toBeVisible();
+  await expect(page.getByText("检测到可能的闲鱼安全验证，监控已暂停。请到设置页检查并验证登录后再恢复。")).toBeVisible();
   for (const [id, kind] of [[91, "running"], [92, "waiting"], [93, "paused"], [94, "inactive"], [95, "attention"]] as const)
     await expect(rows.filter({ has: page.getByRole("button", { name: `选购监控 ${id}`, exact: true }) }).locator(".mt-row-meta .sp-status")).toHaveAttribute("data-kind", kind);
   await expect(page.getByRole("progressbar")).toHaveCount(0);
@@ -71,6 +73,12 @@ test("compact multi-task list separates schedule, execution and native-only reco
   expect(fixture.writes).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   await page.screenshot({ path: info.outputPath("compact-multiple-monitors.png"), fullPage: true });
+  Object.assign(fixture.items[4].monitor.result, { verification_evidence: "confirmed" });
+  await page.reload();
+  await expect(page.getByText("闲鱼要求安全验证，本次监控已暂停。请到设置页完成登录验证后恢复。")).toBeVisible();
+  fixture.items[4].monitor.error_code = "verification_inconclusive";
+  await page.reload();
+  await expect(page.getByText("发现疑似闲鱼安全验证，未能确认。监控已暂停，请到设置页人工检查后再恢复。")).toBeVisible();
 });
 
 test("running monitor switch confirms its scope, keeps real state on failure and leaves the sidebar read-only", async ({ page }) => {

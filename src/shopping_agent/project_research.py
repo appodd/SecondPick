@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from shopping_agent.region_preference import region_preference, region_instruction
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone, timedelta
 import hashlib
 import json
@@ -18,6 +18,7 @@ import threading
 import uuid
 
 from shopping_agent.db import connect, create_research_task
+from shopping_agent.browser.auth_guard import is_locked
 from shopping_agent.candidate_context import build_candidate_index, build_candidate_evidence
 from shopping_agent.codex_runtime import CodexRuntime, AnswerResult
 from shopping_agent.candidate_pool import candidate_spec_tokens
@@ -1040,28 +1041,42 @@ class ProjectResearch:
         return {'monitor_id':monitor_id, 'saved':True, 'started':False}
 
     def rerun_window(self, task_id, monitor_id):
-        if self._stored_policy(task_id)['completed']:
-            raise ValueError('项目已完成，不能启动新的监控。')
-        with self.db() as conn:
+        # Both files use rollback journals, so a single SQLite commit publishes
+        # the window and makes the monitor eligible for claim_due together.
+        with closing(connect(self.path)) as conn, conn:
+            conn.execute('ATTACH DATABASE ? AS source', (str(self.config.database_path),))
+            for schema in ('main', 'source'):
+                conn.execute(f'PRAGMA {schema}.synchronous=FULL')
             conn.execute('BEGIN IMMEDIATE')
+            for schema in ('main', 'source'):
+                if conn.execute(f'PRAGMA {schema}.journal_mode').fetchone()[0] not in {'delete', 'truncate', 'persist'}:
+                    raise ValueError('当前数据库日志模式不支持安全地重新运行监控。')
+            if is_locked(conn):
+                raise ValueError('账号需要人工登录验证，安全限制尚未解除。')
+            task = conn.execute("""SELECT COALESCE(p.completed, t.status='completed') AS completed
+                FROM source.research_tasks t LEFT JOIN main.projects p ON p.task_id=t.id WHERE t.id=?""",
+                (task_id,)).fetchone()
+            if not task or task['completed']:
+                raise ValueError('项目不存在或已完成，不能启动新的监控。')
             window = conn.execute('SELECT * FROM windows WHERE task_id=? AND monitor_id=?', (task_id, monitor_id)).fetchone()
             active = conn.execute("SELECT 1 FROM window_runs WHERE monitor_id=? AND state IN ('running','paused')", (monitor_id,)).fetchone()
             if not window:
                 raise ValueError('监控不存在或仍有未结束的执行；暂停后应使用恢复。')
-            with self.source_db() as native:
-                monitor = native.execute('SELECT * FROM monitors WHERE id=? AND task_id=?', (monitor_id,task_id)).fetchone()
-                if not monitor or monitor['state'] in {'running','waiting'} or monitor['desired_state']:
-                    raise ValueError('采集仍在退出，请稍后重试。')
-                exhausted_once = window['mode']=='once' and monitor['rounds']>=monitor['max_rounds']
-                if active and not exhausted_once:
-                    raise ValueError('监控仍有未结束的执行；暂停后应使用恢复。')
-                if active:
-                    # A consumed once scope cannot resume. Retain its outcome and
-                    # authorize exactly one new round under the existing scope.
-                    conn.execute("UPDATE window_runs SET state='stopped',finished_at=?,error=? WHERE monitor_id=? AND state IN ('running','paused')", (self.clock(),monitor['error_code'],monitor_id))
-                native.execute("UPDATE monitors SET state='waiting',desired_state=NULL,error_code=NULL,next_run_at=?,max_rounds=?,updated_at=? WHERE id=?", (self.clock(), monitor['rounds']+(1 if window['mode']=='once' else 1000),self.clock(),monitor_id))
-            deadline=(datetime.fromisoformat(self.clock())+timedelta(seconds=window['duration_seconds'])).isoformat() if window['mode']=='timed' else None
-            cursor=conn.execute("INSERT INTO window_runs(monitor_id,state,started_at,deadline_at,initial_imported,initial_rounds) VALUES(?,'running',?,?,?,?)", (monitor_id,self.clock(),deadline,monitor['imported'],monitor['rounds']))
+            monitor = conn.execute('SELECT * FROM source.monitors WHERE id=? AND task_id=?', (monitor_id,task_id)).fetchone()
+            if not monitor or monitor['state'] in {'running','waiting'} or monitor['desired_state']:
+                raise ValueError('采集仍在退出，请稍后重试。')
+            exhausted_once = window['mode']=='once' and monitor['rounds']>=monitor['max_rounds']
+            if active and not exhausted_once:
+                raise ValueError('监控仍有未结束的执行；暂停后应使用恢复。')
+            stamp = self.clock()
+            if active:
+                # A consumed once scope may authorize one new round.
+                conn.execute("UPDATE window_runs SET state='stopped',finished_at=?,error=? WHERE monitor_id=? AND state IN ('running','paused')", (stamp,monitor['error_code'],monitor_id))
+            deadline=(datetime.fromisoformat(stamp)+timedelta(seconds=window['duration_seconds'])).isoformat() if window['mode']=='timed' else None
+            cursor=conn.execute("INSERT INTO window_runs(monitor_id,state,started_at,deadline_at,initial_imported,initial_rounds) VALUES(?,'running',?,?,?,?)", (monitor_id,stamp,deadline,monitor['imported'],monitor['rounds']))
             scope={key:monitor[key] for key in ('keyword','max_pages','max_items','interval_seconds','collect_seller_profiles')}
             conn.execute('INSERT INTO window_run_scopes VALUES(?,?)', (cursor.lastrowid,json.dumps({**scope,'mode':window['mode'],'duration_seconds':window['duration_seconds']})))
+            conn.execute("""UPDATE source.monitors SET state='waiting',desired_state=NULL,error_code=NULL,
+                next_run_at=?,max_rounds=?,updated_at=?,initial_search_retry_used=0 WHERE id=?""",
+                (stamp, monitor['rounds']+(1 if window['mode']=='once' else 1000), stamp, monitor_id))
             return {'id':cursor.lastrowid}

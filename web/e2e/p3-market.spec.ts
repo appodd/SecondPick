@@ -25,8 +25,9 @@ test('explicit Intel M1 M2 groups stay separate and unknown identity is not a co
 test('evidence drawer shares saved baseline without rewriting research',async({page})=>{
   await syntheticMarket(page);const writes:string[]=[];page.on('request',r=>{if(r.method()!=='GET')writes.push(r.url())});
   await page.goto('/projects/10?view=products&q=sample%201');await page.locator('button.sp-product-cell').first().click();
-  const drawer=page.getByRole('dialog',{name:'商品与卖家证据'});
-  await expect(drawer.getByLabel('商品 101 挂牌参考')).toContainText('宽泛参考 2 件');
+  const drawer=page.getByRole('dialog',{name:'商品详情',exact:true});
+  await expect(drawer.getByRole('region',{name:'挂牌价格参考'})).toContainText('挂牌参考样本不足');
+  await expect(drawer.locator('.sp-listing-range-track')).toHaveCount(0);
   await drawer.getByRole('button',{name:'查看行情参考',exact:true}).click();
   await expect(page.getByRole('heading',{name:/市场行情参考/})).toBeVisible();expect(writes).toEqual([]);
 });

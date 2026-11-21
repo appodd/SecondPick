@@ -38,9 +38,10 @@ export function productConditions(cards: ProjectCard[], proposal: GoalProposal):
   const remaining = proposal.hard.filter((_, index) => !checks[index]);
   const baseActive = proposal.budget !== null || !!proposal.minimumMemory || remaining.some(value => value.trim());
   return goalImpact(cards, { ...proposal, hard: remaining }).map(impact => {
-    const extra = checks.filter((check): check is Check => check !== null).map(check => check(impact.card));
+    const extra = checks.flatMap((check, index) => check ? [{ ...check(impact.card), label: proposal.hard[index] }] : []);
     if (!extra.length) return impact;
     const kinds = [...(baseActive ? [impact.kind] : []), ...extra.map(item => item.kind)];
-    return { ...impact, kind: kinds.includes("outside") ? "outside" : kinds.includes("unknown") ? "unknown" : "meets_known", reasons: [...(baseActive ? impact.reasons : []), ...extra.map(item => item.reason)] };
+    return { ...impact, kind: kinds.includes("outside") ? "outside" : kinds.includes("unknown") ? "unknown" : "meets_known",
+      reasons: [...(baseActive ? impact.reasons : []), ...extra.map(item => item.reason)], checks: [...impact.checks, ...extra] };
   });
 }

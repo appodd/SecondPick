@@ -17,6 +17,7 @@ for(const invalid of ['none','listing','hash','text-only','no-image-input','mock
   await page.route('**/visual-images/1?*',route=>route.fulfill({contentType:'image/svg+xml',body:pixels}));
   page.on('request',r=>{if(r.method()!=='GET')writes.push(r.url())});
   await page.goto('/projects/10?view=products&q=sample%201');await page.locator('button.sp-product-cell').first().click();
+  await page.locator('.sp-listing-visual > summary').click();
   const proof=page.getByRole('region',{name:'图片观察与审批'});
   await expect(proof).toContainText('AI 看图不等于实物已核验');
   if(invalid==='mock'){

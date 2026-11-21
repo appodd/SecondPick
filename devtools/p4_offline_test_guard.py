@@ -1,4 +1,4 @@
-"""pytest-only guard: deny external sockets, DNS workers and real Codex launch."""
+"""pytest-only guard: deny external sockets, real credentials and model launches."""
 import ipaddress
 from pathlib import Path
 import socket
@@ -30,3 +30,15 @@ def pytest_configure(config):
         if kind in ('dns','https'):raise AssertionError('P4 offline test attempted real network worker; inject a transport/resolver')
         return original_worker(kind,*args,**kwargs)
     image_safety.bounded_worker=worker
+
+    from shopping_agent.browser import monitor_auth, session_probe
+    runtime_data = (Path(__file__).resolve().parents[1] / "data").resolve()
+    original_login = monitor_auth.read_monitor_login
+
+    def read_isolated_login(config):
+        source = config.monitor_engine.state_file or config.browser_profile_dir / monitor_auth.MONITOR_STATE_NAME
+        if source.resolve().is_relative_to(runtime_data):
+            raise monitor_auth.CredentialError("Offline tests require an isolated credential snapshot")
+        return original_login(config)
+
+    monitor_auth.read_monitor_login = session_probe.read_monitor_login = read_isolated_login

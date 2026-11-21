@@ -235,6 +235,40 @@ test('offline login job restores after reload and is explicitly cancelled',async
   await page.getByRole('button',{name:'取消登录任务'}).click();await expect(page.locator('.ss-notice').filter({hasText:'登录任务 #'})).toContainText('cancelled');
   await expect.poll(async()=>(await(await page.request.get('/api/browser/status')).json()).active_job).toBeNull();
 });
+test('login verification keeps the primary button aligned and hides the previous success state', async ({ page }) => {
+  let job = {
+    id: 22, kind: 'login', state: 'running', stage: 'waiting_login', error_code: null, error_detail: null,
+    task_id: null, request_id: null, retry_of: null, query: '', max_pages: 1, actions: [], listing_ids: [],
+    verify_requested: false, stop_requested: false, result: { run_ids: [], listing_count: 0 },
+    created_at: '', completed_at: null,
+  };
+  let verifies = 0;
+  await page.route('**/api/browser/status', route => route.fulfill({ json: {
+    auth_status: 'verified', enabled: true, max_pages: 3, login_job: job, active_job: job,
+  } }));
+  await page.route('**/api/browser/jobs/22/verify', route => {
+    verifies++;
+    job = { ...job, stage: 'verifying_login' };
+    return route.fulfill({ json: job });
+  });
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await page.goto('/settings?section=xianyu');
+  const primary = page.locator('.ss-login-primary');
+  const position = () => primary.evaluate(button => {
+    const bounds = button.getBoundingClientRect();
+    const footer = button.closest('.ss-xianyu-actions')!.getBoundingClientRect();
+    return { width: bounds.width, rightGap: footer.right - bounds.right };
+  });
+  await expect(primary).toHaveText('我已登录，验证连接');
+  const before = await position();
+  await primary.click();
+  await expect(primary).toHaveText('正在验证连接…');
+  await expect(primary).toBeDisabled();
+  expect(await position()).toEqual(before);
+  await expect(page.getByRole('button', { name: '取消登录任务' })).toBeEnabled();
+  await expect(page.getByText(/账号已验证。/)).toHaveCount(0);
+  expect(verifies).toBe(1);
+});
 test('expired account and unavailable CLI authorization remain separate',async({page})=>{
   await readiness(page);await page.route('**/api/browser/status',r=>r.fulfill({json:{auth_status:'invalid',enabled:true,max_pages:3,active_job:null,login_job:null}}));
   await page.route('**/api/setup/status',async r=>{const d=await(await r.fetch()).json();await r.fulfill({json:{...d,codex:{cli_available:true,auth_available:false,process_running:false,detail:'authentication required'}}})});

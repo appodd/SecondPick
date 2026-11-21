@@ -282,6 +282,23 @@
   flex-wrap:wrap;
   margin-top:22px
 }
+.ss-xianyu-actions>.ss-login-utilities,
+.ss-xianyu-actions>.ss-login-actions {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:8px;
+  max-width:100%;
+}
+.ss-xianyu-actions>.ss-login-actions {
+  justify-content:flex-end;
+  margin-inline-start:auto
+}
+.ss-login-actions>.ss-login-primary {
+  justify-content:center;
+  inline-size:min(14.5rem,100%);
+}
+.ss-login-status { margin-block:12px }
 .ss-login-reminder {
   display:flex;
   align-items:flex-start;

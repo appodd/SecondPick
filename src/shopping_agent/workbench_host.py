@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import asynccontextmanager
+from copy import deepcopy
 import ctypes
 import hashlib
 import json
@@ -280,7 +281,11 @@ def serve(options, *, managed=False):
                         reason = 'signal'
                         emit('shutdown_requested', reason=reason, signal=int(sig))
                         super().handle_exit(sig, frame)
-                server = Server(uvicorn.Config(app, host=options.host, port=options.port))
+                # Lifecycle sanitizes the rendered message and clears record.args.
+                # Use the message formatter instead of unpacking the original arguments.
+                log_config = deepcopy(uvicorn.config.LOGGING_CONFIG)
+                log_config['handlers']['access']['formatter'] = 'default'
+                server = Server(uvicorn.Config(app, host=options.host, port=options.port, log_config=log_config))
                 def control():
                     nonlocal reason
                     request = directory / ('stop-' + options.run_id + '.json')
