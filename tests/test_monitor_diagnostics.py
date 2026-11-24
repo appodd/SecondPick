@@ -95,3 +95,27 @@ def test_worker_status_rejects_wrong_round_unknown_fields_and_oversize(env):
     assert read_worker_status(directory, "a" * 32) is None
     path.write_bytes(b"x" * 4097)
     assert read_worker_status(directory, "a" * 32) is None
+
+
+def test_worker_status_retries_a_temporary_windows_sharing_error(tmp_path, monkeypatch):
+    status = WorkerStatus(tmp_path)
+    status.round_id = "a" * 32
+    status.update("engine_import")
+    replace = type(tmp_path).replace
+    attempts = []
+
+    def temporarily_shared(path, target):
+        attempts.append(target)
+        if len(attempts) == 1:
+            assert read_worker_status(tmp_path, status.round_id)["phase"] == "engine_import"
+            error = PermissionError("synthetic Windows sharing violation")
+            error.winerror = 5
+            raise error
+        return replace(path, target)
+
+    monkeypatch.setattr(type(tmp_path), "replace", temporarily_shared)
+    status.update("collecting", verification_state="SUSPECTED")
+    assert attempts == [tmp_path / "status.json"] * 2
+    assert read_worker_status(tmp_path, status.round_id) == {
+        "phase": "collecting", "error_code": None, "verification_state": "SUSPECTED",
+    }

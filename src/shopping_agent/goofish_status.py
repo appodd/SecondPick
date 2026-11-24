@@ -1,6 +1,7 @@
 """Standalone-safe worker status: fixed fields and enums, never raw logs."""
 import json
 import re
+import time
 
 PHASES = {"bootstrap", "timezone_check", "engine_import", "collecting", "completed"}
 ERROR_CODES = {"login_required", "verification_required", "verification_inconclusive", "engine_failed", "engine_dependencies_missing",
@@ -34,7 +35,17 @@ class WorkerStatus:
             payload["verification_state"] = self.verification_state
         pending = self.directory / "status.tmp"
         pending.write_text(json.dumps(payload), encoding="utf-8")
-        pending.replace(self.directory / "status.json")
+        destination = self.directory / "status.json"
+        # A Windows reader can briefly hold the previous status file open.
+        for delay in (0.01, 0.02):
+            try:
+                pending.replace(destination)
+                return
+            except PermissionError as error:
+                if getattr(error, "winerror", None) not in (5, 32, 33):
+                    raise
+                time.sleep(delay)
+        pending.replace(destination)
 
 
 def read_worker_status(directory, round_id):
