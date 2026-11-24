@@ -10,7 +10,8 @@ test('P2 paused changes, completed item, report pending, scoped drawer without m
   data.integration_work={state:completed?'pending':'none',reason:completed?'重要商品判断变化，报告待整合':'尚未复评',listing_ids:[id],updates:completed?[{item:{listing_id:id},study_id:53,assessment:{summary:'根据新增证据修正判断，机况仍未知'}}]:[]};
   await route.fulfill({json:data});
  });
- await page.goto('/projects/10?view=research');
+ await page.goto('/projects/10?view=overview');
+ await expect(page.locator('.sp-overview-changes').getByText('商品证据变化',{exact:true})).toBeVisible();
  await page.getByText('商品证据变化',{exact:true}).click();
  let section=page.getByRole('region',{name:'新证据与有限复评'});
  await expect(section.getByText(/研究已暂停/)).toBeVisible();
@@ -24,7 +25,7 @@ test('P2 paused changes, completed item, report pending, scoped drawer without m
  await page.goto('/projects/10?view=overview');
  await expect(page.locator('.sp-overview-caution')).toContainText('商品证据已有更新');
  await page.goto('/projects/10?view=shortlist');
- await expect(page.getByRole('region',{name:'候选来源与新鲜度'})).toContainText('目标或证据已变化');
+ await expect(page.getByText('推荐来自历史报告，目标或证据已变化，需重新核对。',{exact:true})).toBeVisible();
  await page.goto('/projects/10?view=products');await page.locator('button.sp-product-cell').first().click();
  const drawer=page.getByRole('dialog',{name:'商品详情',exact:true});
  await expect(drawer).toContainText('商品详情');

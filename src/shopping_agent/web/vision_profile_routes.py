@@ -8,6 +8,7 @@ from shopping_agent.vision_connection import verify_connection
 
 def register(app, store):
     profiles = store.profiles
+    profiles.codex_runtime = lambda: getattr(app.state, 'codex_runtime', None)
     app.state.vision_validation_transport = None
     app.state.vision_validation_disabled = False
 
@@ -48,6 +49,19 @@ def register(app, store):
     def read():
         return profiles.status()
 
+    @app.put('/api/vision/source')
+    async def select_source(request: Request):
+        data = await body(request, {'expected_revision', 'request_key', 'source'})
+        if data.get('source') not in ('codex', 'external'):
+            raise HTTPException(400, '请选择视觉研究来源')
+        return await execute(profiles.source_action('source', data['source'], data['expected_revision'], data.get('request_key')))
+
+    @app.post('/api/vision/codex/verify')
+    async def verify_codex(request: Request):
+        data = await body(request, {'expected_revision', 'request_key', 'verification_confirmed'})
+        consent(data)
+        return await execute(profiles.source_action('codex_verify', 'codex', data['expected_revision'], data.get('request_key')))
+
     async def upsert(request, ident=None):
         data = await body(request, {'expected_revision','request_key','config','key','verification_confirmed'})
         config = data.get('config')
@@ -86,6 +100,8 @@ def register(app, store):
         if type(data.get('enabled')) is not bool:
             raise HTTPException(400, '请选择明确的功能状态')
         if data['enabled']:
+            if profiles.status()['source'] == 'codex':
+                return await execute(profiles.source_action('codex_enable', 'codex', data['expected_revision'], data.get('request_key')))
             consent(data)
             current = profiles.status()['current_id']
             if not current:

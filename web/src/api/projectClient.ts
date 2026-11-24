@@ -32,7 +32,26 @@ export interface ProjectCard {
 export interface CurrentQuote { status: string; valid: boolean; amount: string | null; price_text?: string | null; observed_at?: string | null; recorded_at?: string | null; time_basis?: string; reason: string; warnings: string[] }
 export interface MarketLayer { count: number; member_ids: number[]; summary: { count: number; min: number | null; max: number | null; q1: number | null; median: number | null; q3: number | null }; position: string }
 export interface MarketReference { target_id: number; as_of: string; current_quote: CurrentQuote | null; model: string | null; condition: string; state: string; comparison_dimensions?: string[]; unavailable_reason?: string | null; missing_attribute_peers?: number; criteria: { broad: string; strict: string }; broad: MarketLayer; strict: MarketLayer; peer_total: number; excluded_count: number; exclusion_counts: Record<string, number>; excluded: { listing_id: number; reason: string }[]; strict_excluded: { listing_id: number; reason: string }[]; limitations: string[]; data_digest: string }
-export interface ProjectMarket { comparison_version?: number; unavailable_reason?: string | null; as_of: string; scope_count: number; references: Record<string, MarketReference>; profiles: Record<string, { category: string; model: string | null; chip: string | null; memory: string | null; storage: string | null; screen: string | null; year: string | null; condition: string }>; groups: { key: string; label: string; scope_note?: string; member_ids: number[]; summary: MarketLayer["summary"] }[] }
+export interface MarketProfile {
+  category: string;
+  model: string | null;
+  chip: string | null;
+  memory: string | null;
+  storage: string | null;
+  screen: string | null;
+  year: string | null;
+  condition: string;
+  identity_key?: string;
+  sale_type?: string;
+  region?: string | null;
+  box?: string | null;
+  brand?: string | null;
+  product_type?: string | null;
+  specs?: Record<string, string>;
+  attribute_labels?: Record<string, string>;
+  comparison_dimensions?: string[];
+}
+export interface ProjectMarket { comparison_version?: number; unavailable_reason?: string | null; as_of: string; scope_count: number; facet_suggestion?: { study_id: number; keys: string[] }; references: Record<string, MarketReference>; profiles: Record<string, MarketProfile>; groups: { key: string; label: string; scope_note?: string; member_ids: number[]; summary: MarketLayer["summary"] }[] }
 export interface Study {
   instruction?: string | null;
   current_listing_ids?: number[];
@@ -146,7 +165,19 @@ export interface WindowMonitor {
     deadline_at: string | null;
     finished_at: string | null;
     error: string | null;
+    research_summary?: WindowResearchSummary | null;
   }[];
+}
+export interface WindowResearchSummary {
+  state: "settling" | "summarizing" | "paused" | "completed" | "empty" | "disabled" | "failed" | "sync_incomplete" | "unavailable";
+  total?: number;
+  reviewed?: number;
+  excluded?: number;
+  reused?: number;
+  unavailable?: number;
+  content?: string | null;
+  study_id?: number | null;
+  goal_revision?: number | null;
 }
 const path = (id: number) => `/api/projects/${id}`;
 const post = (body?: unknown): RequestInit => ({
@@ -167,10 +198,10 @@ export const projectApi = {
     ),
   draft: (goal: string, current?: {goal:string;budget:number|null;hard:string[];soft:string[]}) =>
     request<ProjectDraft>("/api/project-goal-drafts", post({ goal, ...(current ? {current} : {}) })),
-  create: (draft: ProjectDraft, requestKey: string) =>
+  create: (draft: ProjectDraft, requestKey: string, autoDetail: boolean) =>
     request<{ id: number }>(
       "/api/projects",
-      post({ ...draft, request_key: requestKey }),
+      post({ ...draft, request_key: requestKey, auto_detail: autoDetail }),
     ),
   monitorDraft: (id: number, goal: string) =>
     request<WindowDraft>(`${path(id)}/monitor-drafts`, post({ goal })),
@@ -188,8 +219,8 @@ export const projectApi = {
     ),
   saveGoal: (id: number, draft: { goal: string; budget: number | null; hard: string[]; soft: string[] }, expected_revision: number, request_key: string) => request<{ revision: number; saved: boolean }>(`${path(id)}/goal`, { method: "PATCH", body: JSON.stringify({ ...draft, expected_revision, request_key, confirmed: true }) }),
   reports: (id: number, before?: number) => request<{ items: Report[]; has_more: boolean; next_before_id: number | null }>(`${path(id)}/reports${before ? `?before_id=${before}` : ""}`),
-  retry: (id: number, run: number) =>
-    request(`${path(id)}/studies/${run}/retry`, post()),
+  retry: (id: number, run: number, expectedGoalRevision?: number) =>
+    request(`${path(id)}/studies/${run}/retry${expectedGoalRevision === undefined ? "" : `?expected_goal_revision=${expectedGoalRevision}`}`, post()),
   favorite: (id: number, listing: number, saved: boolean) =>
     request(`${path(id)}/favorites/${listing}`, {
       method: saved ? "PUT" : "DELETE",

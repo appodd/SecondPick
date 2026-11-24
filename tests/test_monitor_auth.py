@@ -14,7 +14,7 @@ from test_goofish_browser import cookie
 def test_admin_fallback_is_filtered_without_copying_plaintext(tmp_path):
     source = tmp_path / "provided.json"
     source.write_text(json.dumps(dict(cookies=[cookie(), cookie(".taobao.com")], headers={"secret": "private"})))
-    config = AppConfig(monitor_engine=MonitorEngineConfig(state_file=source))
+    config = AppConfig(database_path=tmp_path / "db.sqlite", monitor_engine=MonitorEngineConfig(state_file=source))
     payload, mtime, shared = load_monitor_login(config)
     assert not shared and mtime == source.stat().st_mtime
     assert len(json.loads(payload)["cookies"]) == 1 and "private" not in payload.decode()
@@ -26,7 +26,7 @@ def test_encoded_credential_size_is_checked_before_pipe_launch(tmp_path):
     source.write_text(json.dumps(dict(cookies=[cookie(name=f"probe-{n}", value="中" * 15000) for n in range(20)]),
                                 ensure_ascii=False), encoding="utf-8")
     assert source.stat().st_size < 1024 * 1024
-    config = AppConfig(monitor_engine=MonitorEngineConfig(state_file=source))
+    config = AppConfig(database_path=tmp_path / "db.sqlite", monitor_engine=MonitorEngineConfig(state_file=source))
     with pytest.raises(CredentialError, match="Invalid monitor credential"):
         load_monitor_login(config)
 

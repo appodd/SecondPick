@@ -367,6 +367,13 @@ CREATE TABLE IF NOT EXISTS project_investigations (
   created_at TEXT NOT NULL,
   UNIQUE(task_id,listing_id,kind,goal_revision,evidence_key)
 );
+CREATE TABLE IF NOT EXISTS project_automatic_detail (
+  task_id INTEGER PRIMARY KEY REFERENCES research_tasks(id),
+  goal_revision INTEGER NOT NULL,
+  revision INTEGER NOT NULL,
+  enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+  changed_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS monitors (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   task_id INTEGER NOT NULL REFERENCES research_tasks(id),
@@ -615,6 +622,15 @@ CREATE TABLE IF NOT EXISTS candidate_check_reviews (
 );
 CREATE INDEX IF NOT EXISTS idx_check_reviews_latest ON candidate_check_reviews(check_id,id DESC);
 """
+
+
+def is_database_busy(exc: Exception) -> bool:
+    if not isinstance(exc, sqlite3.OperationalError):
+        return False
+    code = getattr(exc, "sqlite_errorcode", None)
+    return (isinstance(code, int) and code & 255 in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}) or str(exc).lower() in {
+        "database is locked", "database table is locked",
+    }
 
 
 def connect(database_path: Path, *, timeout: float = 5.0) -> sqlite3.Connection:

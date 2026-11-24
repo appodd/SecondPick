@@ -31,10 +31,12 @@ class ProjectGrant(BaseModel):
 
 class VisualInvestigations:
     def __init__(self, research, store, *, execution_allowed=lambda: False,
-                 fetch_allowed=lambda: False, transport=None, resolver=None, mock_transport=None):
+                 fetch_allowed=lambda: False, transport=None, resolver=None, mock_transport=None,
+                 automatic_allowed=lambda config: False):
         self.p, self.store = research, store
         self.execution_allowed, self.fetch_allowed = execution_allowed, fetch_allowed
         self.transport, self.resolver, self.mock_transport = transport, resolver, mock_transport
+        self.automatic_allowed = automatic_allowed
         self.root = Path(research.config.media_dir) / 'visual-investigation-settings'
 
     def _path(self, task):
@@ -65,11 +67,184 @@ class VisualInvestigations:
             conn.execute('BEGIN IMMEDIATE')
             old = self.policy(task)
             if old['revision'] != expected_revision: raise ValueError('visual_policy_revision_changed')
-            value = dict(revision=expected_revision+1, id=uuid.uuid4().hex,
+            value = dict(old, revision=expected_revision+1, id=uuid.uuid4().hex,
                          goal_revision=goal['revision'], grant=grant.model_dump(), at=time.time())
             writer = VisionSettingsStore(self.root)
             writer._write(self._path(task), encode(value))
         return value  # Saving never prepares pixels, enqueues or calls a model.
+
+    def _model_scope(self, config):
+        return [config.provider, config.model, config.profile_id, config.profile_revision,
+                config.timeout_seconds, config.max_output_tokens]
+
+    @staticmethod
+    def _automatic_limits(value):
+        if not value:
+            return pv.AutomaticVisualLimits()
+        # Existing authorizations keep their original budget until explicitly updated.
+        return pv.AutomaticVisualLimits.model_validate(value.get('limits', {
+            'listings_per_batch':1,'images_per_listing':2,'requests_per_day':2}))
+
+    def automatic_status(self, task):
+        saved = self.policy(task).get('automatic')
+        value = saved or {'revision': 0, 'enabled': False}
+        cfg = self.store.profiles.interactive()
+        project = self.p.policy(task)
+        revision = self.p.goal(task)['revision']
+        ready = not (project['paused'] or project['completed']) and self.automatic_allowed(cfg)
+        matches = (value.get('goal_revision') == revision
+                   and value.get('model_scope') == self._model_scope(cfg))
+        return dict(revision=value['revision'], enabled=value['enabled'], ready=ready,
+                    active=bool(value['enabled'] and ready and matches),
+                    configured=cfg.profile_id is not None,
+                    provider=cfg.provider, model=cfg.model, scope=sha(encode([revision,self._model_scope(cfg)])),
+                    limits=self._automatic_limits(saved).model_dump())
+
+    def save_automatic(self, task, *, expected_revision, enabled, expected_scope=None, limits=None):
+        cfg = self.store.profiles.interactive()
+        project = self.p.policy(task)
+        goal_revision = self.p.goal(task)['revision']
+        if enabled and (project['paused'] or project['completed'] or not self.automatic_allowed(cfg)):
+            raise ValueError('automatic_visual_source_unavailable')
+        if enabled and expected_scope!=sha(encode([goal_revision,self._model_scope(cfg)])):
+            raise ValueError('automatic_visual_scope_changed')
+        with self.p.source_db() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            value = self.policy(task)
+            previous = value.get('automatic')
+            if expected_revision != (previous or {}).get('revision',0):
+                raise ValueError('visual_policy_revision_changed')
+            chosen = pv.AutomaticVisualLimits.model_validate(limits) if enabled and limits is not None else self._automatic_limits(previous)
+            value['automatic'] = dict(revision=expected_revision+1, enabled=enabled,
+                                      goal_revision=goal_revision, model_scope=self._model_scope(cfg),limits=chosen.model_dump())
+            VisionSettingsStore(self.root)._write(self._path(task), encode(value))
+        if previous:
+            with self.p.db() as conn:
+                conn.execute("""UPDATE studies SET state='superseded',finished_at=?,error='automatic_visual_authorization_updated'
+                    WHERE task_id=? AND state='queued' AND id IN (
+                    SELECT b.study_id FROM study_goal_bindings b JOIN study_evidence_context x ON x.study_id=b.study_id
+                    WHERE b.proof='automatic_visual'
+                      AND json_extract(x.context_json,'$.visual.approval.authorization_revision')<=?)""",
+                    (self.p.clock(),task,expected_revision))
+        return self.automatic_status(task)
+
+    def _automatic_candidates(self, task, study):
+        from shopping_agent.evidence_research import assessment
+        goal = self.p.goal(task)
+        with self.p.db() as conn:
+            rows = conn.execute("""SELECT s.id,s.result_json,s.versions_json FROM studies s
+                JOIN study_goal_bindings b ON b.study_id=s.id WHERE s.task_id=? AND s.state='completed'
+                AND s.kind!='visual' AND b.goal_revision=? AND s.id>=? ORDER BY s.id DESC LIMIT 100""",
+                (task,goal['revision'],study)).fetchall()
+            favorites = {r[0] for r in conn.execute('SELECT listing_id FROM favorites WHERE task_id=?',(task,))}
+        if not rows or rows[-1]['id']!=study:
+            return []
+        source = rows[-1]
+        result = json.loads(source['result_json'] or '{}')
+        research = result.get('research')
+        if not research:
+            return []
+        newer = [(json.loads(r['result_json'] or '{}'),dict(json.loads(r['versions_json']))) for r in rows[:-1]]
+        nominated = set(result.get('candidate_ids', []))
+        versions = dict(json.loads(source['versions_json']))
+        chosen = []
+        for card in self.p.cards(task):
+            listing = card['listing_id']
+            if listing not in versions or versions[listing]!=self.p.signature(card):continue
+            price = card.get('price_value')
+            if goal['budget'] is not None and (not isinstance(price,(int,float)) or price>goal['budget']):continue
+            item = assessment(result, listing)
+            if not item or item['conclusion']=='not_met':continue
+            hard_ids = {c['criterion_id'] for c in research['criteria'] if c['priority']=='hard'}
+            if any(j['criterion_id'] in hard_ids and j['status']=='NOT_MET' for j in item['judgments']):continue
+            if any(v.get(listing)==versions[listing] and assessment(answer,listing) for answer,v in newer):continue
+            questions = vd._visual_check_questions(item, research['criteria'])
+            if not questions:continue
+            hard = any(q['priority']=='hard' for q in questions)
+            important = hard or any(q['status']=='CONFLICT' for q in questions)
+            if listing not in nominated|favorites and not important:continue
+            # Freeze the selected text gap. The model has to reason only from the
+            # pixels that go with this prompt, even when it receives two photos.
+            purpose = '；'.join(q['description'][:145] for q in questions)
+            priority = (listing not in nominated, not hard, listing not in favorites, listing)
+            chosen.append((priority,card,purpose,important))
+        return [(card,purpose,important) for _,card,purpose,important in sorted(chosen,key=lambda x:x[0])]
+
+    def automatic_executor(self, task, study):
+        cfg = self.store.profiles.interactive()
+        service = self
+
+        class AutomaticExecutor(pv.ProjectVisualExecutor):
+            def check(self, approval):
+                super().check(approval)
+                if (approval.authorization_source!='automatic_cached' or approval.task_id!=task
+                        or service.store.profiles.interactive()!=cfg or not service.automatic_allowed(cfg)):
+                    raise ValueError('automatic_visual_source_changed')
+                grant = service.policy(task).get('automatic', {})
+                if (not grant.get('enabled') or grant['revision']!=approval.authorization_revision
+                        or grant.get('goal_revision')!=approval.goal_revision or grant.get('model_scope')!=service._model_scope(cfg)):
+                    raise ValueError('automatic_visual_grant_changed')
+
+            def _before_submit(self):
+                self.check(self.approval)
+                pv._validate_permission(service.p,self.approval)
+                if not any(card['listing_id']==self.approval.listing_id and purpose==self.approval.analysis_purpose
+                           for card,purpose,_ in service._automatic_candidates(task,study)):
+                    raise ValueError('automatic_visual_text_scope_changed')
+                pv.entries(service.p,task,self.approval.listing_id,self.approval.images)
+
+            async def evaluate(self, request, context, artifact_root):
+                self.approval = pv.stored_approval(context)
+                return await super().evaluate(request,context,artifact_root)
+
+            def credential_for_attempt(self):
+                self._before_submit()
+                return service.store.credential(cfg.provider,expected=cfg)
+
+            def codex_for_attempt(self, *args, **kwargs):
+                self._before_submit()
+                return service.p.runtime.run_image_json(*args,**kwargs)
+
+        executor = AutomaticExecutor(cfg, enabled=True, timeout_limit=40, mock_transport=self.mock_transport)
+        if cfg.provider=='codex':
+            executor.codex_submit=executor.codex_for_attempt
+        else:
+            executor.credential_supplier=executor.credential_for_attempt
+        return executor
+
+    def _queue_automatic(self, task, study):
+        if not self.automatic_status(task)['active']:return
+        config = self.store.profiles.interactive()
+        grant = self.policy(task)['automatic']
+        limits = self._automatic_limits(grant)
+        goal = self.p.goal(task)
+        executor = self.automatic_executor(task,study)
+        for card,purpose,important in self._automatic_candidates(task,study)[:10]:
+            listing = card['listing_id']
+            audit = vd.catalog(self.p,task,listing,config,purpose=purpose)
+            if audit['bundles']:continue
+            signature = sha(encode(vd.analysis_basis(config.provider,config.model,purpose)))
+            seen = {h for a in audit['attempts'] if a['signature']==signature and a['goal_revision']==goal['revision'] for h in a['hashes']}
+            images = []
+            total = 0
+            image_limit = min(limits.images_per_listing,3 if important else 2)
+            for image in audit['inventory']['unique']:
+                if image['sha256'] in seen or total+image['bytes']>8*1024*1024:continue
+                images.append(pv.ImagePermission(media_id=image['media_id'],sha256=image['sha256']))
+                total += image['bytes']
+                if len(images)==image_limit:break
+            if not images:continue
+            approval = pv.VisualApproval(id=f'auto-visual:{study}:{listing}',task_id=task,listing_id=listing,
+                goal_revision=goal['revision'],item_signature=self.p.signature(card),images=images,
+                provider=config.provider,model=config.model,timeout_seconds=config.timeout_seconds,
+                max_output_tokens=config.max_output_tokens,approved=True,upload_authorized=True,
+                downstream_text_authorized=True,budget_accepted=True,expires_at=time.time()+900,
+                analysis_purpose=purpose,authorization_source='automatic_cached',authorization_revision=grant['revision'])
+            try:
+                pv.enqueue(self.p,approval,executor=executor,source_study=study,automatic_limits=limits)
+            except ValueError as exc:
+                if str(exc)=='automatic_visual_budget_exhausted':return
+                continue
 
     def _items(self, conn, task):
         rows = conn.execute("SELECT * FROM project_investigations WHERE task_id=? AND kind='manual' AND json_extract(plan_json,'$.visual_investigation')=1 ORDER BY id DESC LIMIT 101", (task,)).fetchall()
@@ -335,8 +510,11 @@ class VisualInvestigations:
             self._update(task,ident,state='failed',error='visual_investigation_execution_failed')
             raise ValueError('visual_investigation_execution_failed') from None
 
-    def after_text(self, task):
+    def after_text(self, task, study=None):
         """One bounded pass on the existing Agent completion boundary, no polling loop."""
+        if self.policy(task).get('automatic',{}).get('enabled'):
+            if study is not None:self._queue_automatic(task,study)
+            return
         proposals=self.propose(task)
         for r in proposals['items'][:3]:
             try:

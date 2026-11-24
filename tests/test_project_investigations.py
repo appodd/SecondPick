@@ -48,6 +48,136 @@ def save_detail(p, listing, description='Seller discloses repaired buttons'):
             missing,missing,missing,missing,missing,0,0,False,attributes_json='{"model":"NS2 Pro"}',attributes_source='xianyu_api')
 
 
+def automatic_detail_fixture(research):
+    manager = ProjectInvestigations(research)
+    store = BrowserJobStore(research.config)
+    store.set_auth('verified')
+    revision = research.goal(research.task_id)['revision']
+    config = research.config.model_copy(update={'allow_login': True})
+    started = []
+
+    class Coordinator:
+        def start(self, job_id, *, config):
+            started.append(job_id)
+
+    coordinator = Coordinator()
+    def tick():
+        manager.automatic_tick(store, coordinator, lambda: config)
+
+    def configure(enabled=True, expected=0):
+        return manager.configure_automatic(store, research.task_id, enabled=enabled,
+                                           goal_revision=revision, expected_revision=expected)
+
+    return manager, store, started, tick, configure
+
+
+def test_automatic_detail_requires_project_grant_and_new_text_study(research):
+    manager, store, started, tick, configure = automatic_detail_fixture(research)
+    old_listings = seed(research, count=3)
+    assert len(manager.list(research.task_id)['items']) == 3
+    tick()
+    assert not started
+    assert configure()['active']
+    tick()
+    assert not started
+
+    new_listing, = seed(research, count=1)
+    tick()
+    job_id, = started
+    visit = next(item for item in manager.list(research.task_id)['items'] if item['job_id'] == job_id)
+    assert visit['listing_id'] == new_listing and new_listing not in old_listings
+    assert visit['plan']['automatic_detail']['grant_revision'] == 1
+    assert store.claim(job_id)
+    tick()
+    assert started == [job_id]
+
+
+def test_automatic_detail_caps_attempts_per_study_and_rolling_day(research):
+    _, store, started, tick, configure = automatic_detail_fixture(research)
+    configure()
+    seed(research, count=2)
+    tick()
+    job_id, = started
+    assert store.claim(job_id)
+    store.finish(job_id, 'failed', error_code='detail_unavailable')
+    tick()
+    assert started == [job_id]
+
+    seed(research, count=1)
+    tick()
+    assert len(started) == 2
+    assert store.claim(started[-1])
+    store.finish(started[-1], 'failed', error_code='detail_unavailable')
+    seed(research, count=1)
+    tick()
+    assert len(started) == 2
+
+
+@pytest.mark.parametrize('gate', ['authorization', 'security', 'login'])
+def test_automatic_detail_rechecks_gates_before_browser_claim(research, gate):
+    _, store, started, tick, configure = automatic_detail_fixture(research)
+    configure()
+    seed(research, count=1)
+    tick()
+    job_id, = started
+    if gate == 'authorization':
+        assert not configure(False, expected=1)['active']
+        error = 'automatic_detail_authorization_changed'
+    elif gate == 'security':
+        store.require_manual()
+        error = 'manual_verification_required'
+    else:
+        store.set_auth('unknown')
+        error = 'login_required'
+    assert not store.claim(job_id)
+    assert store.get(job_id)['error_code'] == error
+    tick()
+    assert started == [job_id]
+
+
+def test_authorized_new_study_automatically_saves_public_details(research, tmp_path):
+    import time
+    from fastapi.testclient import TestClient
+    from shopping_agent.web.app import create_app
+
+    task = research.task_id
+    revision = research.goal(task)['revision']
+    config = tmp_path / 'web.toml'
+    config.write_text(f'database_path="{research.config.database_path.as_posix()}"\n', encoding='utf-8')
+    accesses = []
+
+    class Backend:
+        async def run(self, job, store, config):
+            assert job['actions'] == ['detail']
+            listing, = job['listing_ids']
+            accesses.append(listing)
+            save_detail(research, listing)
+            return dict(run_ids=[], listing_count=1)
+
+    app = create_app(config, tmp_path / 'settings.json')
+    app.state.codex_runtime = research.runtime
+    app.state.browser_backend = Backend()
+    root = f'/api/projects/{task}/investigations'
+    with TestClient(app, base_url='http://127.0.0.1') as client:
+        app.state.browser_store.set_auth('verified')
+        assert not client.get(root).json()['automatic_detail']['active']
+        authorization = dict(enabled=True, goal_revision=revision, expected_revision=0)
+        assert client.put(root+'/automatic-detail', json={**authorization, 'confirmed':1}).status_code == 422
+        response = client.put(root+'/automatic-detail', json={**authorization, 'confirmed':True})
+        assert response.status_code == 200 and response.json()['active']
+        assert not accesses
+        listing, = seed(research, count=1)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            items = client.get(root).json()['items']
+            if any(item['state'] == 'new_evidence' and item['plan'].get('automatic_detail') for item in items):
+                break
+            time.sleep(0.1)
+        else:
+            pytest.fail(f'Automatic public detail was not saved: {items!r}')
+        assert accesses == [listing]
+
+
 def test_planning_is_bounded_explainable_and_independent_of_ai_coverage(research):
     ids = seed(research)
     manager = ProjectInvestigations(research)
@@ -68,6 +198,37 @@ def test_planning_is_bounded_explainable_and_independent_of_ai_coverage(research
     with research.source_db() as conn:
         assert conn.execute('SELECT COUNT(*) FROM browser_jobs').fetchone()[0] == 0
         assert conn.execute("SELECT COUNT(*) FROM operations WHERE state!='completed'").fetchone()[0] == 0
+
+
+def test_suggestions_reuse_selection_without_persisting_plans_or_holding_research(research, monkeypatch):
+    # Emulate an older saved study without post-study investigation records.
+    with monkeypatch.context() as patch:
+        patch.setattr(ProjectInvestigations, 'propose', lambda *_: None)
+        ids = seed(research)
+    manager = ProjectInvestigations(research)
+    tables = ('project_investigations', 'conversation_messages', 'operations', 'action_requests', 'browser_jobs')
+
+    def counts():
+        with research.source_db() as conn:
+            return tuple(conn.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0] for table in tables)
+
+    before = counts()
+    preview = manager.suggestions(research.task_id)
+    assert len(preview['items']) == 3
+    assert all(item['kind'] == 'detail' and item['plan']['manual_questions'] for item in preview['items'])
+    assert [item['listing_id'] for item in manager.suggestions(research.task_id, ids[-1])['items']] == [ids[-1]]
+    assert manager.suggestions(research.task_id) == preview
+    assert counts() == before
+    assert not manager.list(research.task_id)['automatic_research_held']
+
+    listing = preview['items'][0]['listing_id']
+    saved = manager.propose(research.task_id, [listing], detail_only=True)
+    assert [(item['listing_id'], item['state']) for item in saved['items']] == [(listing, 'pending')]
+    assert listing not in [item['listing_id'] for item in manager.suggestions(research.task_id)['items']]
+    manual = ids[-1]
+    save_detail(research, manual)
+    assert manager.suggestions(research.task_id, manual)['items'][0]['kind'] == 'manual'
+    assert len(manager.propose(research.task_id, [manual], detail_only=True)['items']) == 1
 
 
 def test_pending_rejected_and_legacy_paths_cannot_execute(research):
@@ -287,6 +448,56 @@ def test_api_confirmation_scope_and_idempotent_execution(research,tmp_path):
     with research.source_db() as conn:
         assert conn.execute('SELECT COUNT(*) FROM browser_jobs').fetchone()[0]==1
         assert conn.execute("SELECT COUNT(*) FROM operations WHERE state IN ('queued','running')").fetchone()[0]==0
+
+
+@pytest.mark.parametrize('existing_plan', [False, True])
+def test_one_confirmation_is_atomic_and_scoped(research, tmp_path, existing_plan):
+    from fastapi.testclient import TestClient
+    from shopping_agent.web.app import create_app
+
+    task = research.task_id
+    listing = ingest(research, title='ThinkPad fixture')
+    research.favorite(task, listing, True)
+    research.goal(task)
+    research.control(task, 'pause')
+    if existing_plan:
+        ProjectInvestigations(research).propose(task)
+    config = tmp_path / 'web.toml'
+    config.write_text(f'database_path="{research.config.database_path.as_posix()}"\n', encoding='utf-8')
+
+    class Backend:
+        async def run(self, job, store, config):
+            assert job['actions'] == ['detail'] and job['listing_ids'] == [listing]
+            save_detail(research, listing)
+            return dict(run_ids=[], listing_count=1)
+
+    app = create_app(config, tmp_path / 'settings.json')
+    app.state.codex_runtime = research.runtime
+    app.state.browser_backend = Backend()
+    root = f'/api/projects/{task}/investigations'
+
+    with TestClient(app, base_url='http://127.0.0.1') as client:
+        store = app.state.browser_store
+        source = client.get(root).json()['items'][0] if existing_plan else client.get(root+'/suggestions').json()['items'][0]
+        assert source['listing_id'] == listing
+        body = {key: source[key] for key in ('listing_id', 'goal_revision', 'evidence_key')}
+        body['confirmed'] = True
+        url = root + '/collect-detail'
+        assert client.post(url, json={**body, 'confirmed': False}).status_code == 422
+        assert client.post(url, json=body).json()['error']['code'] == 'login_required'
+        store.set_auth('verified')
+        login = store.create_login()
+        assert client.post(url, json=body).json()['error']['code'] == 'browser_busy'
+        blocked = client.get(root).json()
+        assert [item['state'] for item in blocked['items']] == (['pending'] if existing_plan else [])
+        assert not blocked['automatic_research_held']
+        store.finish(login['id'], 'cancelled')
+        assert client.post(url, json={**body, 'evidence_key': '0' * 64}).json()['error']['code'] == 'evidence_changed'
+        assert client.post(url, json=body).status_code == 200
+        assert client.post(url, json=body).status_code == 200
+        with research.source_db() as conn:
+            assert conn.execute("SELECT COUNT(*) FROM browser_jobs WHERE kind='collection'").fetchone()[0] == 1
+            assert conn.execute('SELECT COUNT(*) FROM action_requests').fetchone()[0] == 1
 
 
 def test_real_ns2_saved_snapshots_are_read_only_copied_and_can_be_planned(tmp_path):

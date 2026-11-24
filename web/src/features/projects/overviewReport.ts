@@ -1,4 +1,4 @@
-import type { ProjectOverview, Report } from "../../api/projectClient";
+import type { ProjectOverview, Report, Study } from "../../api/projectClient";
 import { evidenceText } from "../inspector/evidencePresentation";
 
 export function reportCandidateIds(report: Report | null): number[] | null {
@@ -7,6 +7,54 @@ export function reportCandidateIds(report: Report | null): number[] | null {
     const ids: unknown = JSON.parse(report.candidate_ids_json);
     return Array.isArray(ids) && ids.every(id => Number.isSafeInteger(id) && id > 0) ? [...new Set(ids as number[])] : null;
   } catch { return null; }
+}
+
+function reportStudy(report: Report, studies: Study[]) {
+  // Selected questions and seller studies must never replace the report's evidence.
+  return studies.find(study => study.state === "completed" && ["initial", "incremental", "integration"].includes(study.kind)
+    && (report.study_id !== undefined ? study.id === report.study_id : study.snapshot_at === report.snapshot_at && study.result?.content === report.content));
+}
+
+export function zeroCandidateOutcome(report: Report, studies: Study[]) {
+  if (reportCandidateIds(report)?.length !== 0) return null;
+
+  const research = reportStudy(report, studies)?.result?.research;
+  const assessments = research?.assessments ?? [];
+  const hardCriteria = new Map(research?.criteria.filter(criterion => criterion.priority === "hard")
+    .map(criterion => [criterion.criterion_id, criterion.description]));
+  const outcomes = { not_met: 0, insufficient_evidence: 0, conditional: 0, consider: 0 };
+  type Blocker = { status: "NOT_MET" | "UNKNOWN" | "CONFLICT"; description: string; listings: Set<number> };
+  const blockers = new Map<string, Blocker>();
+  let followUp: { listingId: number; description: string; reason: string } | null = null;
+
+  for (const assessment of assessments) {
+    outcomes[assessment.conclusion]++;
+    if (assessment.conclusion === "consider") continue;
+    const hardChecks = assessment.judgments.filter(judgment => hardCriteria.has(judgment.criterion_id));
+    const unmet = hardChecks.filter(judgment => judgment.status === "NOT_MET");
+    const issues = unmet.length ? unmet : hardChecks.filter(judgment => judgment.status !== "MET");
+    for (const { criterion_id, status } of issues) {
+      const description = hardCriteria.get(criterion_id);
+      if (status === "MET" || !description) continue;
+      const key = JSON.stringify([criterion_id, status]);
+      const blocker = blockers.get(key) ?? { status, description, listings: new Set<number>() };
+      blocker.listings.add(assessment.listing_id);
+      blockers.set(key, blocker);
+    }
+    if (!followUp && assessment.conclusion === "conditional" && !unmet.length && issues.length === 1) {
+      const issue = issues[0];
+      const description = hardCriteria.get(issue.criterion_id);
+      const reason = evidenceText(issue.reason);
+      if (description && reason) followUp = { listingId: assessment.listing_id, description, reason };
+    }
+  }
+
+  return {
+    assessed: assessments.length,
+    outcomes,
+    blockers: [...blockers.values()].sort((a, b) => b.listings.size - a.listings.size).slice(0, 2),
+    followUp,
+  };
 }
 
 /** A labeled, verbatim opening is useful when a report has no conclusion section.
@@ -57,9 +105,7 @@ export function candidateEmphasis(summary?: string): "primary" | "backup" | "sta
 export function overviewReport(data: ProjectOverview) {
   const report = data.report;
   const ids = reportCandidateIds(report);
-  // Selected questions and seller studies must never replace the current report's evidence.
-  const study = report ? data.studies.find(value => value.state === "completed" && ["initial", "incremental", "integration"].includes(value.kind)
-    && (report.study_id !== undefined ? value.id === report.study_id : value.snapshot_at === report.snapshot_at && value.result?.content === report.content)) : undefined;
+  const study = report ? reportStudy(report, data.studies) : undefined;
   const research = study?.result?.research;
   const candidates = (ids ?? []).map(id => {
     const assessment = research?.assessments.find(item => item.listing_id === id);

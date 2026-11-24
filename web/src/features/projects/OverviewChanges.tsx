@@ -4,6 +4,7 @@ import { CircleMinus, CirclePlus, FileSearch, RefreshCw } from "lucide-react";
 import { projectApi, type ProjectFinding, type ProjectOverview } from "../../api/projectClient";
 import { t, useLocale } from "../../i18n";
 import { Panel, date } from "./projectUi";
+import { EvidenceChanges, hasEvidenceChanges } from "./EvidenceChanges";
 import { evidenceText } from "../inspector/evidencePresentation";
 
 function listingIds(change: ProjectFinding): number[] {
@@ -15,8 +16,9 @@ function listingIds(change: ProjectFinding): number[] {
   }
 }
 
-export function OverviewChanges({ data, go, select, busy, action }: {
+export function OverviewChanges({ data, go, select, openReport, busy, action }: {
   data: ProjectOverview; go: (view: string) => void; select: (id: number) => void; busy: boolean;
+  openReport: () => void;
   action: (fn: () => Promise<unknown>) => Promise<void>;
 }) {
   useLocale();
@@ -52,35 +54,50 @@ export function OverviewChanges({ data, go, select, busy, action }: {
       : change.kind === "candidate_reordered" ? t("报告中的候选顺序有变化")
       : change.kind === "candidate_risk_changed" ? t("候选的条件判断有变化")
       : change.kind === "evidence_reassessed" ? t("新证据已复评")
-      : change.kind === "initial_report" ? t("首份有限样本研究报告已生成") : t(change.content);
+      : change.kind === "initial_report" ? t("首份研究报告已生成") : t(change.content);
     const Icon = change.kind === "candidate_entered" ? CirclePlus : change.kind === "candidate_exited" ? CircleMinus : FileSearch;
     return <li className="sp-finding-row" key={change.id}>
       <Icon className={`sp-finding-icon sp-finding-icon--${change.kind}`} size={18} aria-hidden="true"/>
       <div className="sp-finding-body">
-        <div className="sp-finding-lead"><strong>{title}</strong>
-          {ids.length > 0 && <span>{ids.map(id => <button aria-label={`${t("商品 #")}${id}`} key={id} onClick={() => select(id)}>#{id}</button>)}</span>}
+        <strong>{title}</strong>
+        {reassessment && (reassessment.length > 80
+          ? <details className="sp-overview-excerpt"><summary><span>{reassessment}</span><small>{t("展开完整复评")}</small></summary></details>
+          : <p>{reassessment}</p>)}
+        <div className="sp-finding-meta">
+          <small>{change.report_id ? `${t("报告 #")}${change.report_id} · ` : ""}{date(change.created_at)}</small>
+          {ids.length === 0 && change.kind === "initial_report" && change.report_id === reportId
+            ? <button onClick={openReport}>{t("查看报告 →")}</button>
+            : (ids.length === 0 || change.kind === "evidence_reassessed") && <button onClick={() => go("research")}>{t("查看依据 →")}</button>}
         </div>
-        {change.kind === "evidence_reassessed" && <>
-          {reassessment && reassessment.length > 80 ? <details className="sp-overview-excerpt"><summary><span>{reassessment}</span><small>{t("展开完整复评")}</small></summary></details>
-            : <p>{reassessment || t("在研究记录中查看本次复评。")}</p>}
-          <p>{t("综合报告保留原快照。")}</p>
-        </>}
-        <small>{change.report_id ? `${t("报告 #")}${change.report_id} · ` : ""}{date(change.created_at)}</small>
-        <button onClick={() => go("research")}>{t("查看依据 →")}</button>
+        {ids.length > 0 && <div className="sp-finding-listings">{ids.map(id =>
+          <button aria-label={`${t("查看商品 #")}${id}`} key={id} onClick={() => select(id)}>
+            {ids.length === 1 ? t("查看商品 #") : "#"}{id}{ids.length === 1 ? " →" : ""}
+          </button>)}</div>}
         {inHistory && reportId && !change.read && <button disabled={busy} onClick={() => acknowledge([change.id])}>{t("将此条标为已查看")}</button>}
       </div>
     </li>;
   }
 
-  return <Panel className="sp-overview-changes">
-    <h2><RefreshCw size={19} aria-hidden="true"/> {t("重要变化")}</h2>
-    {data.changes.length ? <ul>{data.changes.map(change => entry(change))}</ul> : <p className="sp-muted">
-      {reportId ? t("没有未读的研究变化。") : t("首份研究报告完成后，这里会保留重要变化。")}
-    </p>}
-    {reportId && <div className="sp-actions">
-      {!!data.changes.length && <button disabled={busy} onClick={() => acknowledge(data.changes.map(change => change.id))}>{t("将上方变化标为已查看")}</button>}
-      <button aria-expanded={showHistory} onClick={() => setShowHistory(value => !value)}>{showHistory ? t("收起变化记录") : t("查看全部变化记录")}</button>
-    </div>}
+  const hasChanges = data.changes.length > 0;
+  const hasEvidence = hasEvidenceChanges(data);
+  const caughtUp = !!reportId && !hasChanges && !hasEvidence;
+  const historyButton = reportId ? <button className="sp-finding-text-action" aria-expanded={showHistory} onClick={() => setShowHistory(value => !value)}>
+    {showHistory ? t("收起变化记录") : t("查看全部变化记录")}
+  </button> : null;
+
+  return <Panel className={`sp-overview-changes${caughtUp ? " sp-overview-changes--caught-up" : ""}`}>
+    <div className="sp-finding-header">
+      <h2><RefreshCw size={caughtUp ? 15 : 19} aria-hidden="true"/> {t(caughtUp ? "暂无新变化" : "重要变化")}</h2>
+      {hasChanges && reportId ? <button className="sp-finding-text-action" disabled={busy} onClick={() => acknowledge(data.changes.map(change => change.id))}>{t("标为已读")}</button> : null}
+      {caughtUp && historyButton}
+    </div>
+    {hasChanges && <ul className="sp-finding-list">{data.changes.map(change => entry(change))}</ul>}
+    {!hasChanges && !reportId && !hasEvidence && <p className="sp-muted">{t("首份研究报告完成后，这里会保留重要变化。")}</p>}
+    {hasEvidence && <details className="sp-secondary-details">
+      <summary>{t("商品证据变化")}</summary>
+      <EvidenceChanges data={data} embedded />
+    </details>}
+    {!caughtUp && historyButton}
     {showHistory && <div>
       {history.isError && <p role="alert">{t("变化记录暂不可读取。")} <button onClick={() => void history.refetch()}>{t("重试")}</button></p>}
       {history.isPending && <p>{t("正在加载变化记录…")}</p>}

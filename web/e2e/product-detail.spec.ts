@@ -16,7 +16,7 @@ test("listing drawer shows saved decision data, shares favorites and keeps resea
   } };
   const baseEvidence = await (await page.request.get("/api/listings/1/evidence?task_id=1")).json();
   await page.route("**/api/listings/101/evidence?*", route => route.fulfill({ json: { ...baseEvidence, ...data.cards[0],
-    current_quote: reference.current_quote, seller_name: "Demo seller",
+    current_quote: reference.current_quote, seller_name: "Demo seller", location: "湖北",
     external_source: { type: "external_monitor", seller_profile: { 卖家ID: "12345" } } } }));
   await page.route("**/api/listings/102/evidence?*", route => route.fulfill({ json: { ...baseEvidence, ...data.cards[1],
     current_quote: null, seller_name: "Demo seller",
@@ -72,6 +72,9 @@ test("listing drawer shows saved decision data, shares favorites and keeps resea
   await expect(drawer.getByRole("link", { name: "打开闲鱼商品页面" })).toHaveAttribute("href", data.cards[0].url);
   await expect(drawer.getByRole("link", { name: "Demo seller" })).toHaveAttribute("href", "https://www.goofish.com/personal?userId=12345");
   await expect(drawer.getByRole("link", { name: "Demo seller" })).toHaveAttribute("target", "_blank");
+  const meta = drawer.locator(".sp-listing-meta");
+  await expect(meta).toHaveText("商品 #101 · 卖家：Demo seller · 湖北");
+  await expect(drawer.locator(".sp-listing-tags")).not.toContainText("湖北");
   await expect(drawer.getByRole("region", { name: "待核实事项" })).toHaveText(/电池循环次数是多少？/);
   await expect(drawer.getByRole("region", { name: "待核实事项" })).not.toContainText("须无拆修");
   await expect(drawer.getByRole("button", { name: "准备询问卖家" })).toHaveCount(0);
@@ -92,6 +95,7 @@ test("listing drawer shows saved decision data, shares favorites and keeps resea
   await drawer.getByRole("button", { name: "下一件商品" }).click();
   await expect(drawer.getByRole("heading", { name: data.cards[1].title })).toBeVisible();
   await expect(drawer.getByRole("link", { name: "Demo seller" })).toHaveCount(0);
+  await expect(meta).toHaveText("商品 #102 · 卖家：Demo seller");
   await expect(drawer.getByRole("region", { name: "条件匹配", exact: true }).getByRole("listitem").filter({ hasText: "挂牌价不超过" })).toContainText("明确不符合");
   await drawer.getByRole("button", { name: "上一件商品" }).click();
   await expect(drawer.getByRole("button", { name: /取消收藏商品 #101/ })).toBeVisible();

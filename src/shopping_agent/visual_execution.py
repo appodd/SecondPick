@@ -12,11 +12,17 @@ class ExecuteInput(BaseModel):
     downstream_text_authorized:StrictBool
     budget_accepted:StrictBool
 
+def execution_allowed(app, config):
+    if config.provider == 'codex':
+        return bool(config.enabled and not app.state.vision_validation_disabled)
+    return app.state.visual_execution_enabled is True
+
 def execute(app,desk,task,listing,body):
-    if app.state.visual_execution_enabled is not True:raise ValueError('visual_execution_disabled')
     if not all((body.execution_confirmed,body.upload_authorized,body.downstream_text_authorized,body.budget_accepted)):
         raise ValueError('explicit_execution_upload_downstream_and_budget_authorization_required')
     research=app.state.project_research;store=app.state.vision_settings
+    config=store.profiles.interactive()
+    if not execution_allowed(app,config):raise ValueError('visual_execution_disabled')
     # Reserve once before any expensive validation. Failed final checks cannot repair/replay this action.
     with desk.lock:
         entry=desk.confirmed.get(body.execution_ticket)
@@ -37,20 +43,25 @@ def execute(app,desk,task,listing,body):
         provider=scope['provider'],model=scope['model'],approved=True,upload_authorized=True,
         downstream_text_authorized=True,budget_accepted=True,expires_at=float(entry['expires_at']),
         timeout_seconds=scope['timeout_seconds'],max_output_tokens=scope['max_output_tokens'],analysis_purpose=scope['purpose'],request_sha256=scope['request_sha256'])
-    config=store.read()
     class ScopedExecutor(pv.ProjectVisualExecutor):
         def check(self,grant):
-            if app.state.visual_execution_enabled is not True:raise ValueError('visual_execution_disabled')
-            if store.read()!=config:raise ValueError('visual_configuration_changed')
+            latest=store.profiles.interactive()
+            if not execution_allowed(app,latest):raise ValueError('visual_execution_disabled')
+            if latest!=config:raise ValueError('visual_configuration_changed')
             super().check(grant)
     executor=None
-    def credential():
+    def revalidate():
         executor.check(approval)
         pv._validate_permission(research,approval)
-        # Last local validation before decryption; never inspect or return the credential to a caller.
         pv.entries(research,task,listing,approval.images)
+    def credential():
+        revalidate()
         return store.credential(approval.provider, expected=config)
-    executor=ScopedExecutor(config,credential,enabled=True,mock_transport=app.state.visual_execution_transport)
+    def codex_submit(*args, **kwargs):
+        revalidate()
+        return app.state.codex_runtime.run_image_json(*args,**kwargs)
+    executor=ScopedExecutor(config,credential,enabled=True,mock_transport=app.state.visual_execution_transport,
+        codex_submit=codex_submit if config.provider == 'codex' else None)
     # Atomically create+claim this exact study. The normal queue cannot race to claim it or run another item.
     study=pv.enqueue(research,approval,executor=executor,start_now=True)
     with research.db() as conn:

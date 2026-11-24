@@ -2,13 +2,16 @@
 from fastapi import Request, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from shopping_agent.visual_investigations import VisualInvestigations, ProjectGrant
+from shopping_agent.project_visual import AutomaticVisualLimits
 
 
 def service(app):
+    from shopping_agent.visual_execution import execution_allowed
     p=app.state.project_research
     if getattr(p,'visual_investigations',None) is None:
         p.visual_investigations=VisualInvestigations(p,app.state.vision_settings,
             execution_allowed=lambda: app.state.visual_execution_enabled is True,
+            automatic_allowed=lambda config: config.enabled and config.max_output_tokens<=3000 and execution_allowed(app,config),
             fetch_allowed=lambda: app.state.visual_image_fetch_enabled is True,
             mock_transport=getattr(app.state,'visual_execution_transport',None))
     return p.visual_investigations
@@ -27,6 +30,11 @@ class PolicyInput(Local):
 class SuggestInput(Local):
     listing_ids:list[int]|None=Field(default=None,max_length=3)
 
+class AutomaticInput(Local):
+    expected_revision:int=Field(ge=0)
+    expected_scope:str|None=Field(default=None,pattern='^[a-f0-9]{64}$')
+    enabled:StrictBool
+    limits:AutomaticVisualLimits|None=None
 
 def register(app):
     app.state.visual_image_fetch_enabled=False  # Independent of Provider gate and project opt-in.
@@ -43,6 +51,17 @@ def register(app):
                     image_fetch_enabled=request.app.state.visual_image_fetch_enabled,
                     execution_enabled=request.app.state.visual_execution_enabled,
                     notice='图片获取与模型发送分别授权；待审阅观察不是已确认事实。')
+
+    @app.get('/api/projects/{task}/automatic-visual')
+    def automatic(task:int,request:Request):
+        return service(request.app).automatic_status(task)
+
+    @app.put('/api/projects/{task}/automatic-visual')
+    def configure_automatic(task:int,body:AutomaticInput,request:Request):
+        local(request)
+        if not body.confirmed:raise HTTPException(400,'请明确确认本项目自动看图授权')
+        return service(request.app).save_automatic(task,expected_revision=body.expected_revision,
+                                                  expected_scope=body.expected_scope,enabled=body.enabled,limits=body.limits)
 
     @app.put('/api/projects/{task}/visual-investigations/policy')
     def save(task:int,body:PolicyInput,request:Request):

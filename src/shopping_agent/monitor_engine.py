@@ -14,7 +14,7 @@ import sqlite3
 
 from shopping_agent.goofish_import import import_goofish_jsonl
 from shopping_agent.goofish_prices import import_price_observations
-from shopping_agent.db import connect, utc_now_iso
+from shopping_agent.db import connect, is_database_busy, utc_now_iso
 from shopping_agent.goofish_status import PHASES, read_worker_status
 from shopping_agent.goofish_progress import read_collection_coverage
 from shopping_agent.goofish_safety import OBSERVATION_REASONS
@@ -22,11 +22,13 @@ from shopping_agent.monitor_diagnostics import MonitorDiagnostics, retention_sta
 from shopping_agent.browser.monitor_auth import load_monitor_login
 from shopping_agent.goofish_browser import CredentialError, collection_environment
 from shopping_agent.monitor_logs import ConsoleLog, ROUND, monitor_directory
-from shopping_agent.workbench_lifecycle import emit as lifecycle_event
+from shopping_agent.workbench_lifecycle import emit as lifecycle_event, exception_fields
 
 SUPPORTED_REVISION = "f85d140b6b45029d9a0925feb96dad733b41396d"
 # Accept older outcomes that embedded the bounded trace, while keeping file IO bounded.
 MAX_WORKER_OUTCOME_BYTES = 32 * 1024
+MAX_SYNC_ATTEMPTS = 3
+SYNC_RETRY_STEP_SECONDS = .25
 ERRORS = {"login_required", "verification_required", "verification_inconclusive", "engine_failed", "engine_dependencies_missing", "engine_save_failed",
           "engine_paused", "engine_timezone_missing", "engine_pipeline_failed", "engine_sync_failed", "engine_version_unsupported",
           "engine_search_failed"}
@@ -105,6 +107,12 @@ class EngineError(RuntimeError):
     def __init__(self, code):
         self.code = code
         super().__init__(code)
+
+
+class SyncFailure(EngineError):
+    def __init__(self, retryable):
+        super().__init__("engine_sync_failed")
+        self.retryable = retryable
 
 
 def windows_job(process):
@@ -284,6 +292,7 @@ class GoofishEngine:
                             run_id=None, bytes_read=0, has_more=False, pending_tail=False)
                   for name in ("products", "cards", "prices")}
         failed_streams = set()
+        progress_failed = False
         pool_count = 0
         worker_status = None
         reported_worker_status = None
@@ -291,6 +300,7 @@ class GoofishEngine:
         retention = retention_status(directory)
         last_progress = None
         retention_warned = False
+        lifecycle_context = dict(task_id=monitor["task_id"], monitor_id=monitor["id"], round_id=round_id)
 
         def counts():
             return dict(imported=totals["products"]["imported"], search_cards=totals["cards"]["imported"],
@@ -300,8 +310,8 @@ class GoofishEngine:
         def result():
             return {**totals["products"], "search_cards": dict(totals["cards"]),
                     "price_observations": dict(totals["prices"]), "candidate_pool_count": pool_count,
-                    "sync_pending": bool(failed_streams) or any(t["has_more"] or t["pending_tail"] for t in totals.values()),
-                    "error_code": error or ("engine_sync_failed" if failed_streams else None),
+                    "sync_pending": progress_failed or bool(failed_streams) or any(t["has_more"] or t["pending_tail"] for t in totals.values()),
+                    "error_code": error or ("engine_sync_failed" if progress_failed or failed_streams else None),
                     "scheduler_owner": "shopping_agent", "diagnostics_available": diagnostics.available,
                     "retention": dict(retention),
                     **({"worker_status": dict(worker_status)} if worker_status else {}),
@@ -315,18 +325,27 @@ class GoofishEngine:
                        if error == "verification_inconclusive" and verification_observation else {}),
                     **({"auth_invalidation_failed": True} if auth_invalidation_failed else {})}
 
-        def sync():
-            nonlocal pool_count, worker_status, retention, last_progress, retention_warned
+        def sync_once():
+            nonlocal pool_count, worker_status, retention, last_progress, retention_warned, progress_failed
+            failures = []
+
+            def record_failure(stage, exc):
+                busy = is_database_busy(exc)
+                failures.append(busy)
+                lifecycle_event("monitor_sync_error", phase="sync", reason=stage,
+                                error_code="database_busy" if busy else "engine_sync_failed",
+                                **exception_fields(exc), **lifecycle_context)
+
             observed = read_worker_status(directory, round_id)
             if observed and observed != worker_status:
                 worker_status = observed
                 diagnostics.emit("process", "worker_" + observed["phase"])
             for name in totals:
                 path = directory / f"{name}.jsonl"
-                if not path.exists():
-                    continue
                 importer = import_price_observations if name == "prices" else import_goofish_jsonl
                 try:
+                    if name not in failed_streams and not path.exists():
+                        continue
                     batch = importer(self.config, path=path, task_id=monitor["task_id"],
                         keyword=monitor["keyword"], source_task=source_task, incremental=True)
                     for key in ("imported", "duplicates", "invalid", "out_of_scope", "bytes_read"):
@@ -336,32 +355,54 @@ class GoofishEngine:
                     for key in ("has_more", "pending_tail"):
                         totals[name][key] = batch[key]
                     failed_streams.discard(name)
-                except Exception:
+                except Exception as exc:
                     # Each import/checkpoint transaction rolls back independently.
                     # Still import other streams and never publish raw exceptions.
                     failed_streams.add(name)
+                    record_failure(name, exc)
             try:
                 retention = retention_status(directory)
                 if retention["warning"] and not retention_warned:
                     diagnostics.emit("retention", "evidence_retained", evidence_bytes=retention["evidence_bytes"])
                     retention_warned = True
+                progress_failed = False
                 with connect(self.config.database_path, timeout=.25) as conn:
                     pool_count = conn.execute("""SELECT COUNT(DISTINCT ls.listing_id) FROM listing_snapshots ls
                         JOIN task_runs tr ON tr.run_id=ls.run_id WHERE tr.task_id=?""", (monitor["task_id"],)).fetchone()[0]
                     conn.execute("""UPDATE monitors SET result_json=?,updated_at=?
                         WHERE id=? AND task_id=? AND state='running'""",
                         (json.dumps(result()), utc_now_iso(), monitor["id"], monitor["task_id"]))
-            except Exception:
-                diagnostics.emit("sync", "engine_sync_failed", **counts())
-                raise EngineError("engine_sync_failed") from None
-            if failed_streams:
-                diagnostics.emit("sync", "engine_sync_failed", **counts())
-                raise EngineError("engine_sync_failed")
+            except Exception as exc:
+                progress_failed = True
+                record_failure("progress", exc)
+            if failures:
+                raise SyncFailure(retryable=all(failures))
             progress = counts()
             if progress != last_progress:
                 diagnostics.emit("sync", "sync_progress", **progress)
                 last_progress = progress
             return any(t["has_more"] for t in totals.values())
+
+        def sync(*, drain_deadline=None):
+            # Each batch and its checkpoint commit together. A retry reads
+            # only unresolved bytes and never starts a new platform round.
+            for attempt in range(1, MAX_SYNC_ATTEMPTS + 1):
+                try:
+                    more = sync_once()
+                except SyncFailure as exc:
+                    delay = attempt * SYNC_RETRY_STEP_SECONDS
+                    if (not exc.retryable or attempt == MAX_SYNC_ATTEMPTS
+                            or (drain_deadline is not None and time.monotonic() + delay >= drain_deadline)):
+                        diagnostics.emit("sync", exc.code, **counts())
+                        raise
+                    if drain_deadline is not None:
+                        time.sleep(delay)
+                    elif stop.wait(delay):
+                        raise EngineError("cancelled") from None
+                else:
+                    if attempt > 1:
+                        lifecycle_event("monitor_sync_recovered", phase="sync", **lifecycle_context)
+                    return more
 
         console = None
         if cfg.capture_logs:
@@ -374,7 +415,7 @@ class GoofishEngine:
                          str(Path(__file__).with_name("goofish_worker.py").resolve()), str(root), str(directory)],
                         cwd=directory, env=env, stop=stop, timeout=cfg.timeout_seconds, on_tick=sync,
                         input_data=credential_payload, output_log=console,
-                        lifecycle_context=dict(task_id=monitor['task_id'], monitor_id=monitor['id'], round_id=round_id))
+                        lifecycle_context=lifecycle_context)
             data = read_outcome(outcome)
             if "error_code" not in data:
                 raise ValueError("Invalid worker outcome")
@@ -417,7 +458,7 @@ class GoofishEngine:
         deadline = time.monotonic() + 5
         for _ in range(8):
             try:
-                more = sync()
+                more = sync(drain_deadline=deadline)
             except EngineError:
                 error = error or "engine_sync_failed"
                 break

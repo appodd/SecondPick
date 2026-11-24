@@ -2,12 +2,14 @@ import { uiText, getLocale, t, useLocale } from '../../i18n';
 import type { MarketReference } from "../../api/projectClient";
 import { money } from "./PriceHistogram";
 
-export function MarketReferenceSummary({ reference, select, compact = false }: { reference?: MarketReference; select?: (id: number) => void; compact?: boolean }) {
+export function MarketReferenceSummary({ reference, select, compact = false, showBroadSummary = true }: {
+  reference?: MarketReference; select?: (id: number) => void; compact?: boolean; showBroadSummary?: boolean;
+}) {
   useLocale();
   if (!reference) return null;
   const q = reference.current_quote;
   return <div className="sp-local-market" aria-label={t("商品 {0} 挂牌参考", [reference.target_id])}>
-    <p><strong>{t("当前保存挂牌：")}{q?.valid ? money(Number(q.amount)) : t("待确认")}</strong>{compact ? t(" · 宽泛参考 {0} 件，中位 {1}", [reference.broad.count, money(reference.broad.summary.median)]) : null}</p>
+    <p><strong>{t("当前保存挂牌：")}{q?.valid ? money(Number(q.amount)) : t("待确认")}</strong>{compact && showBroadSummary ? t(" · 宽泛参考 {0} 件，中位 {1}", [reference.broad.count, money(reference.broad.summary.median)]) : null}</p>
     {reference.unavailable_reason ? <p role="status">{t("无法建立可靠同款基线：")}{t(reference.unavailable_reason)}。</p> : null}
     {!compact ? <><p>{t("宽泛可比")}{" "}{reference.broad.count} {" "}{t("件 · 中位")}{" "}{money(reference.broad.summary.median)} · {t(reference.broad.position)}</p>
       <p>{t("当前明确维度的严格对照")}{" "}{reference.strict.count} {" "}{t("件 · 中位")}{" "}{money(reference.strict.summary.median)} · {t(reference.strict.position)}{t("（宽泛层的子集）")}</p></> : null}

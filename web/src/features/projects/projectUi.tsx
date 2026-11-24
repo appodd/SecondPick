@@ -28,7 +28,7 @@ export const pageDescriptions: Record<(typeof views)[number][0], string> = ui({
   shortlist: "集中管理值得考虑的商品，查看依据并进行比较。",
   products: "浏览已采集商品，筛选、查看详情并管理商品。",
   monitors: "管理搜索与采集计划，查看运行状态、执行记录和异常。",
-  research: "基于「全部商品」与当前选购目标开展研究，也可针对指定商品或问题深入分析。",
+  research: "查看 Agent 在这个项目里的研究进展与发现。",
 });
 const labels: Record<string, string> = ui({
   collecting_baseline: "研究基线尚未形成",
@@ -72,7 +72,7 @@ export const emptyDraft: ProjectDraft = {
   hard: [],
   soft: [],
   minimum: 20,
-  auto_research: false,
+  auto_research: true,
   auto_cover_cache: true,
 };
 
@@ -119,7 +119,6 @@ export function Modal({
   return (
     <ResponsiveDrawer
       title={uiText(title)}
-      triggerLabel={title}
       open
       footer={footer ? <div className="sp-form sp-modal-footer">{footer}</div> : undefined}
       onOpenChange={(open) => {

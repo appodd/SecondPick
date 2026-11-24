@@ -144,9 +144,9 @@ class CapturingCodexRuntime(CodexRuntime):
         self.last_raw_result = None
         return super().run(*args, **kwargs)
 
-    def parse_result(self, raw, *, allowed_listing_ids):
+    def parse_result(self, raw, *, allowed_listing_ids, report_recommendations=False):
         self.last_raw_result = raw
-        return super().parse_result(raw, allowed_listing_ids=allowed_listing_ids)
+        return super().parse_result(raw, allowed_listing_ids=allowed_listing_ids, report_recommendations=report_recommendations)
 
 
 def saved_failed_request(report: dict, *, allow_prompt_change: bool = False) -> CodexRequest:

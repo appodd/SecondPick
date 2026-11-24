@@ -272,6 +272,7 @@ def test_saved_detail_then_overlay_gates_requests_and_observes_cross_origin_fram
     from shopping_agent.db import connect, create_research_task
     from shopping_agent.goofish_import import import_goofish_jsonl
     from shopping_agent.goofish_pipeline import EvidenceJournal
+    from shopping_agent.goofish_screenshot import capture_viewport
     from shopping_agent.monitoring import MonitorStore
 
     config = AppConfig(database_path=tmp_path / "isolated.sqlite")
@@ -292,7 +293,13 @@ def test_saved_detail_then_overlay_gates_requests_and_observes_cross_origin_fram
             context = await browser.new_context(service_workers="block")
             frame_admitted, release_frame, pending = asyncio.Event(), asyncio.Event(), asyncio.Event()
             events, requests = [], []
-            safety = CollectionSafety(on_stop=events.append, on_pending=pending.set)
+            screenshots = []
+
+            async def capture(page):
+                assert safety.blocked
+                screenshots.append(await capture_viewport(page))
+
+            safety = CollectionSafety(on_stop=events.append, on_pending=pending.set, on_suspected=capture)
 
             async def fixture_route(route):
                 requests.append(route.request.url)
@@ -382,6 +389,8 @@ def test_saved_detail_then_overlay_gates_requests_and_observes_cross_origin_fram
             elif scenario == "no_marker":
                 assert events[0]["observation_reason"] == "frame_no_marker"
                 assert sample["prompt"] is False and sample["control"] is False
+                [(status, image)] = screenshots
+                assert status == "captured" and image.startswith(b"\xff\xd8")
             elif scenario == "blocked":
                 assert events[0]["observation_reason"] == "frame_navigation_blocked"
                 assert frame_url not in requests
@@ -405,6 +414,45 @@ def test_saved_detail_then_overlay_gates_requests_and_observes_cross_origin_fram
     store.finish(monitor["id"], {"error_code": error, "imported": imported["imported"]})
     final = store.list(task_id)[0]
     assert final["state"] == "needs_attention" and final["next_run_at"] is None and final["imported"] == 1
+
+
+def test_pending_screenshot_does_not_delay_safety_close():
+    async def run():
+        started, cancelled = asyncio.Event(), asyncio.Event()
+        calls, stops = [], []
+
+        async def capture(page):
+            calls.append(page)
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+
+        safety = CollectionSafety(stops.append, on_suspected=capture, observation_seconds=.05)
+        page = SimpleNamespace(frames=[], is_closed=lambda: False)
+        safety.suspect(page, {"signal": "verification_widget"})
+        safety.suspect(page, {"signal": "verification_widget"})
+        await asyncio.wait_for(started.wait(), .5)
+        await asyncio.wait_for(safety.close(), .5)
+        assert calls == [page] and cancelled.is_set()
+        assert len(stops) == 1 and stops[0]["error_code"] == "verification_inconclusive"
+
+    asyncio.run(run())
+
+
+def test_viewport_screenshot_retains_only_its_own_recent_files(tmp_path):
+    from shopping_agent.goofish_screenshot import MAX_SCREENSHOTS, save_viewport
+
+    event = tmp_path / "safety-stop-fixture.json"
+    event.write_text("{}")
+    image = b"\xff\xd8fixture\xff\xd9"
+    for index in range(MAX_SCREENSHOTS + 1):
+        save_viewport(tmp_path, f"{index:032x}", image)
+    files = list(tmp_path.glob("safety-viewport-*.jpg"))
+    assert len(files) == MAX_SCREENSHOTS and all(path.read_bytes() == image for path in files)
+    assert event.read_text() == "{}"
+    assert not list(tmp_path.glob("*.tmp"))
 
 
 def test_late_exact_business_signal_upgrades_pending_evidence_only_once():

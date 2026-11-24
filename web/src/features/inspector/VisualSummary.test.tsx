@@ -51,3 +51,24 @@ it("follow-up uses bounded, labeled uncertain text and never implies the text mo
 it("missing arrays degrade without invented observations",async()=>{show({task_id:1,listing_id:2} as VisualView);await screen.findByText(/暂无关联研究判断/);expect(screen.queryByText(/AI 观察：/)).toBeNull();});
 it("even human-accepted high-impact claims do not become overview facts",()=>{const d=data();d.observations[0].subject='identity';expect(importantObservations(d.observations)).toEqual([]);});
 it("details label unobserved files without asserting model inspection",async()=>{const d=data();d.observations=[];show(d,<VisualEvidence taskId={1} listingId={2}/>);await screen.findByText('尚无当前可用观察的本地图片');expect(screen.getByText(/本地文件或浏览器预览不等于模型实际查看/)).toBeInTheDocument();});
+
+it("shows a current automatic finding in the closed product drawer without submitting anything",async()=>{
+  const d=data();
+  Object.assign(d.observations[0],{mode:"codex_cli",automatic:true,review_state:"pending_review",
+    freshness:"stale",freshness_reasons:["requires_human_review"],visible_content:"配置截图中可见 32 GB"});
+  const fetcher=show(d,<VisualEvidence taskId={1} listingId={2} compact/>);
+  await screen.findByText("配置截图中可见 32 GB");
+  expect(screen.getByText(/AI 图片观察 · 待复核/)).toBeVisible();
+  expect(screen.getByRole("link",{name:"查看来源图片 #3"})).toHaveAttribute("href",expect.stringContaining(hash));
+  expect(screen.queryByRole("button",{name:"审查图片分析范围"})).toBeNull();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it("shows only hard-condition findings in the decision panel",async()=>{
+  const d=data();
+  Object.assign(d.observations[0],{mode:"codex_cli",decision_relevant:true,visible_content:"关键标签可见"});
+  d.observations.push({...d.observations[0],id:"visual:2:4:2:ddd",decision_relevant:false,visible_content:"无关背景"});
+  show(d,<VisualSummary taskId={1} listingId={2} select={()=>{}} decision/>);
+  await screen.findByText(/关键标签可见/);
+  expect(screen.queryByText("无关背景")).toBeNull();
+});

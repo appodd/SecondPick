@@ -25,6 +25,7 @@ def primary_text(card):
 def sale_type(text):
     head=re.split(r'[，,。；;\n]',text)[0][:120]
     if re.match(r'^[【\[（(\s]*(?:求购|回收|专业回收|出租|租赁|维修服务|维修报价|上门维修)',head):return 'service'
+    if re.match(r'^[【\[（(\s]*(?:拍卖|竞拍|起拍)',head) or re.search(r'\d+(?:\.\d+)?\s*元?\s*起拍|价高者得',head):return 'conditional_price'
     if re.search(r'打包出|打包卖|一起出|一起卖|捆绑|主机.{0,6}[+＋].{0,6}手柄|手柄.{0,6}[+＋].{0,6}主机',text):return 'bundle'
     if re.search(r'定金|订金|换购价|补差价|仅租金|预售价',head):return 'conditional_price'
     for match in re.finditer(r'保护[硬]?壳|保护盒|充电线|数据线|电源线|连接线|摇杆帽|屏幕总成|电源适配器|电脑包|内存条|键盘膜',head):

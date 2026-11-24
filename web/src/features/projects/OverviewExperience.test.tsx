@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, within, cleanup, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, within, cleanup } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,8 +10,6 @@ const agentOpen = vi.hoisted(() => vi.fn());
 beforeEach(()=>vi.stubGlobal('fetch',vi.fn(async()=>new Response(JSON.stringify({items:[],enabled:true,platform_enabled:true,candidate_pool_count:0}),{status:200}))));
 afterEach(() => { cleanup(); setLocale("zh-CN"); localStorage.clear(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
 vi.mock("./ProjectAgent", () => ({ useProjectAgent: () => ({ open: agentOpen }) }));
-vi.mock("./OverviewRuntime", () => ({ OverviewRuntime: () => <div>真实运行详情入口</div> }));
-vi.mock("../inspector/VisualInvestigation", () => ({ VisualInvestigationPolicy: () => <div>视觉策略详情</div>, VisualInvestigation: () => null }));
 vi.mock("../inspector/VisualSummary", () => ({ VisualSummary: () => null }));
 
 function fixture(): ProjectOverview {
@@ -25,10 +23,67 @@ function mount(d = fixture()) {
   return { go, select, action, refresh: (data: ProjectOverview) => view.rerender(tree(data)) };
 }
 describe("overview reading and onward navigation", () => {
+  it("omits non-recommended listings with missing evidence and keeps actual conflicts", () => {
+    const data = fixture();
+    data.cards = [12, 13, 14].map(listing_id => ({ ...data.cards[0], listing_id, title: `测试商品 ${listing_id}` }));
+    const missing: NonNullable<NonNullable<ProjectOverview["studies"][number]["result"]>["research"]>["assessments"][number] = {
+      listing_id: 13, conclusion: "insufficient_evidence", summary: "普通资料缺失", judgments: [],
+    };
+    const research = { criteria: [], assessments: [missing] };
+    const study: ProjectOverview["studies"][number] = {
+      id: 1, kind: "initial", state: "completed", listing_ids: [12, 13, 14], snapshot_at: "", created_at: "", error: null,
+      result: { content: "测试报告", candidate_ids: [12], research },
+    };
+    const { refresh } = mount({ ...data, studies: [study] });
+    expect(screen.queryByRole("heading", { name: "其他候选与处理" })).toBeNull();
+    const conflict = { ...missing, listing_id: 14, summary: "两份资料的内存配置不同", judgments: [
+      { criterion_id: "memory", status: "CONFLICT" as const, source_type: "seller_claim" as const, reason: "内存配置需要核对", evidence_refs: [] },
+    ] };
+    refresh({ ...data, studies: [{ ...study, result: { ...study.result!, research: { ...research, assessments: [missing, conflict] } } }] });
+    const otherPicks = screen.getByRole("heading", { name: "其他候选与处理" }).closest("section")!;
+    expect(within(otherPicks).getByText("#14")).toBeVisible();
+    expect(within(otherPicks).getByText("证据冲突")).toBeVisible();
+    expect(within(otherPicks).queryByText("#13")).toBeNull();
+  });
+
+  it("opens the rest of the report picks after the first four", () => {
+    const data = fixture();
+    const ids = [14, 12, 18, 23, 35, 26, 27];
+    data.report!.candidate_ids_json = JSON.stringify(ids);
+    data.cards = ids.map(listing_id => ({ ...data.cards[0], listing_id, title: `测试商品 ${listing_id}` }));
+    data.total = ids.length;
+    const { select } = mount(data);
+    const picks = screen.getByRole("region", { name: "值得先看的商品" });
+    for (const id of ids.slice(0, 4)) {
+      expect(within(picks).getByRole("button", { name: `查看商品与证据 #${id} · 测试商品 ${id}` })).toBeVisible();
+    }
+    for (const id of ids.slice(4)) {
+      expect(within(picks).getByRole("button", { name: `查看商品与证据 #${id} · 测试商品 ${id}` })).not.toBeVisible();
+    }
+    fireEvent.click(within(picks).getByText("另外 3 件报告候选"));
+    const all = within(picks).getAllByRole("button", { name: /查看商品与证据/ });
+    expect(all.map(item => item.getAttribute("aria-label")?.match(/#(\d+)/)?.[1])).toEqual(ids.map(String));
+    expect(all[4]).toBeVisible();
+    fireEvent.click(all[4]);
+    expect(select).toHaveBeenCalledWith(35);
+  });
   it('keeps page introductions separate from one concrete next action',async()=>{const d=fixture();d.report=null;d.total=0;d.cards=[];d.eligible=0;const {go,action}=mount(d);await screen.findByRole('heading',{name:'目标已保存，下一步设置监控'});expect(screen.queryByRole('list',{name:'选购研究流程'})).toBeNull();fireEvent.click(screen.getByRole('button',{name:'新建监控'}));expect(go).toHaveBeenCalledWith('monitors');expect(action).not.toHaveBeenCalled();expect(document.querySelector('.sp-project-guide .sp-guide-next')).toBeNull()});
-  it('monitor read failure stays uncertain after the guide is closed',async()=>{vi.mocked(fetch).mockRejectedValue(new Error('offline'));const d=fixture();d.report=null;d.total=0;d.cards=[];d.eligible=0;mount(d);fireEvent.click(screen.getByRole('button',{name:'关闭指南'}));await waitFor(()=>expect(screen.getByRole('heading',{name:'确认商品收集进度'})).toBeVisible());expect(screen.queryByRole('button',{name:'新建监控'})).toBeNull();expect(screen.queryByText('正在积累可比较的样本')).toBeNull()});
+  it("keeps collection progress uncertain when monitor status is unavailable", async () => {
+    vi.mocked(fetch).mockRejectedValue(new Error("offline"));
+    const data = fixture();
+    Object.assign(data, { report: null, total: 0, cards: [], eligible: 0 });
+    mount(data);
+    expect(await screen.findByRole("heading", { name: "确认商品收集进度" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "新建监控" })).toBeNull();
+    expect(screen.queryByText("正在积累可比较的样本")).toBeNull();
+  });
   it("routes an unclear goal to the existing goal editor rather than offering research", () => { const d=fixture();d.project.goal='';d.report=null;d.total=0;d.cards=[];mount(d);expect(screen.getByRole('heading',{name:'先确认你的选购目标'})).toBeVisible();expect(screen.getByRole('link',{name:'核对选购目标'})).toHaveAttribute('href',expect.stringContaining('editGoal=1'));expect(screen.queryByRole('button',{name:'和 Agent 梳理采集计划'})).toBeNull(); });
-  it("opens with a saved conclusion, keeps operation detail collapsed", () => { mount(); expect(screen.getByText("建议先核实配件，再决定是否购买。")).toBeVisible(); expect(screen.getByText("真实运行详情入口").closest("details")).not.toHaveAttribute("open"); expect(screen.queryByText("视觉策略详情")).toBeNull(); });
+  it("shows the saved conclusion and leaves operational and photo-investigation panels to their dedicated pages", () => {
+    mount();
+    expect(screen.getByText("建议先核实配件，再决定是否购买。")).toBeVisible();
+    expect(screen.queryByText("运行详情", { exact: true })).toBeNull();
+    expect(screen.queryByText("图片证据与视觉调查", { exact: true })).toBeNull();
+  });
   it("opens the existing product evidence with the correct ID", () => { const { select } = mount(); fireEvent.click(screen.getByRole("button", { name: /查看商品与证据/ })); expect(select).toHaveBeenCalledWith(12); });
   it("opens a scoped Agent draft without executing a study", () => { const { action } = mount(); fireEvent.click(screen.getByRole("button", { name: /带着结论继续问/ })); expect(agentOpen).toHaveBeenCalled(); expect(action).not.toHaveBeenCalled(); });
   it("gives an empty project a planning draft rather than a research request with no products", () => { const d=fixture();d.report=null;d.total=0;d.cards=[];const {action}=mount(d);fireEvent.click(screen.getByRole("button",{name:"和 Agent 梳理采集计划"}));expect(agentOpen).toHaveBeenCalledWith(expect.objectContaining({role:"planning",ids:[]}));expect(action).not.toHaveBeenCalled(); });
@@ -50,10 +105,14 @@ describe("overview reading and onward navigation", () => {
     expect(screen.queryByText("报告中的配件仍待确认")).toBeNull();
     expect(screen.getByText("加入报告候选")).toBeVisible();
     expect(action).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "将上方变化标为已查看" }));
+    fireEvent.click(screen.getByRole("button", { name: "标为已读" }));
     await action.mock.calls[0][0]();
     expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/read"),
       expect.objectContaining({ body: JSON.stringify({ report_id: 47, finding_ids: [8] }) }));
+    refresh({ ...d, changes: [] });
+    expect(screen.getByRole("heading", { name: "暂无新变化" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "标为已读" })).toBeNull();
+    expect(screen.getByRole("button", { name: "查看全部变化记录" })).toBeVisible();
   });
   it("opens history in English and loads an earlier page without marking it seen", async () => {
     setLocale("en");

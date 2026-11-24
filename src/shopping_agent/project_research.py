@@ -17,7 +17,8 @@ import sqlite3
 import threading
 import uuid
 
-from shopping_agent.db import connect, create_research_task
+from shopping_agent.db import connect, create_research_task, utc_now_iso
+from shopping_agent import window_research
 from shopping_agent.browser.auth_guard import is_locked
 from shopping_agent.candidate_context import build_candidate_index, build_candidate_evidence
 from shopping_agent.codex_runtime import CodexRuntime, AnswerResult
@@ -27,6 +28,7 @@ from shopping_agent import goal_calibration
 from shopping_agent import research_selection
 from shopping_agent import evidence_research
 from shopping_agent.goal_coverage import projection
+from shopping_agent.market_facets import latest_facet_study, projected_facet_suggestion, supported_facets
 
 
 SCHEMA = """
@@ -93,9 +95,10 @@ class ProjectResearch:
         self.clock = clock
         self.closed = threading.Event()
         self.thread = None
+        self.automatic_detail_tick = None
         self.visual_executor = None  # Explicit injection only; settings never enable execution.
         with self.db() as conn:
-            conn.executescript(SCHEMA + goals.SCHEMA + evidence_research.SCHEMA)
+            conn.executescript(SCHEMA + goals.SCHEMA + evidence_research.SCHEMA + window_research.SCHEMA)
             if 'finding_id' not in {r['name'] for r in conn.execute('PRAGMA table_info(read_cursors)')}:
                 conn.execute('ALTER TABLE read_cursors ADD COLUMN finding_id INTEGER NOT NULL DEFAULT 0')
             from shopping_agent.project_delete import install_fence
@@ -127,19 +130,25 @@ class ProjectResearch:
             raise ValueError(f'Research task not found: {task_id}')
         return dict(row)
 
-    def create(self, title, goal, budget, hard, soft, minimum, auto_research, request_key=None, auto_cover_cache=True):
+    def create(self, title, goal, budget, hard, soft, minimum, auto_research, request_key=None, auto_cover_cache=True, *, auto_detail=False):
         # A project is not a chat Operation and does not start collection.
+        title, goal = title.strip(), goal.strip()
+        policy = dict(budget=budget, hard_json=json.dumps(hard), soft_json=json.dumps(soft))
         with self.db() as conn:
             conn.execute('BEGIN IMMEDIATE')
             prior = conn.execute('SELECT task_id FROM project_requests WHERE request_key=?', (request_key,)).fetchone() if request_key else None
             if prior:
                 return {'id':prior[0]}
             with self.source_db() as native:
-                task_id = create_research_task(native, title.strip(), goal.strip(), region_preference(goal, hard=hard, soft=soft)['city'] or '')
-            conn.execute('INSERT INTO projects(task_id,budget,hard_json,soft_json,minimum,auto_research,created_at) VALUES(?,?,?,?,?,?,?)',
-                         (task_id, budget, json.dumps(hard), json.dumps(soft), minimum, int(auto_research), self.clock()))
-            if request_key:
-                conn.execute('INSERT INTO project_requests VALUES(?,?)', (request_key,task_id))
+                task_id = create_research_task(native, title, goal, region_preference(goal, hard=hard, soft=soft)['city'] or '')
+                conn.execute('INSERT INTO projects(task_id,budget,hard_json,soft_json,minimum,auto_research,created_at) VALUES(?,?,?,?,?,?,?)',
+                             (task_id, budget, policy['hard_json'], policy['soft_json'], minimum, int(auto_research), self.clock()))
+                if auto_detail:
+                    initial_goal = goals.bootstrap(conn, {'id': task_id, 'goal': goal}, policy, self.clock)
+                    native.execute('INSERT INTO project_automatic_detail(task_id,goal_revision,revision,enabled,changed_at) VALUES(?,?,1,1,?)',
+                                   (task_id, initial_goal['revision'], utc_now_iso()))
+                if request_key:
+                    conn.execute('INSERT INTO project_requests VALUES(?,?)', (request_key,task_id))
         if auto_cover_cache is False:
             from shopping_agent.auto_covers import AutoCovers
             AutoCovers(self.config).configure(task_id,False,0)
@@ -210,21 +219,30 @@ class ProjectResearch:
         with self.db() as conn:
             conn.execute('INSERT OR IGNORE INTO projects(task_id,created_at) VALUES(?,?)', (task_id, self.clock()))
 
-    def cards(self, task_id):
+    def cards(self, task_id, *, run_ids=None):
         self.require(task_id)
         with self.source_db() as conn:
             if not conn.execute('SELECT 1 FROM task_runs WHERE task_id=?', (task_id,)).fetchone():
                 return []
-        cards=build_candidate_index(self.config, task_id=task_id)['candidates']
+        scope = {'task_id': task_id} if run_ids is None else {'run_ids': run_ids}
+        cards=build_candidate_index(self.config, **scope)['candidates']
+        runs = 'SELECT run_id FROM task_runs WHERE task_id=?'
+        params = (task_id,)
+        if run_ids is not None:
+            # A window may cover many imports. Pass one JSON argument instead
+            # of exhausting SQLite's bound-parameter limit.
+            runs = 'SELECT value FROM json_each(?)'
+            params = (json.dumps(run_ids),)
         with self.source_db() as conn:
-            details={r['listing_id']:r['revision'] for r in conn.execute('SELECT d.listing_id,MAX(d.id) AS revision FROM detail_snapshots d JOIN task_runs tr ON tr.run_id=d.run_id WHERE tr.task_id=? GROUP BY d.listing_id', (task_id,))}
-            observations={r['listing_id']:r['observed_at'] for r in conn.execute('SELECT ls.listing_id,MAX(ls.collected_at) AS observed_at FROM listing_snapshots ls JOIN task_runs tr ON tr.run_id=ls.run_id WHERE tr.task_id=? GROUP BY ls.listing_id', (task_id,))}
+            details={r['listing_id']:r['revision'] for r in conn.execute(f'SELECT listing_id,MAX(id) AS revision FROM detail_snapshots WHERE run_id IN ({runs}) GROUP BY listing_id', params)}
+            observations={r['listing_id']:r['observed_at'] for r in conn.execute(f'SELECT listing_id,MAX(collected_at) AS observed_at FROM listing_snapshots WHERE run_id IN ({runs}) GROUP BY listing_id', params)}
             from shopping_agent.product_media import summary as image_summary
-            images={c['listing_id']:image_summary(conn,self.config.media_dir,task_id,c['listing_id']) for c in cards}
+            images={c['listing_id']:image_summary(conn,self.config.media_dir,task_id,c['listing_id']) for c in cards} if run_ids is None else {}
         for card in cards:
             card['detail_revision']=details.get(card['listing_id'])
-            card['product_images']=images[card['listing_id']]
-            card['image_url']=card['product_images']['cover_url']
+            if run_ids is None:
+                card['product_images']=images[card['listing_id']]
+                card['image_url']=card['product_images']['cover_url']
             card['updated_at']=observations.get(card['listing_id'])
             specs=sorted(t for t in candidate_spec_tokens(card) if t!='family:generic')
             family=re.search(r'(?i)(macbook\s*(?:pro|air)|thinkpad\s*x\d+\s*(?:carbon)?|iphone\s*\d+\s*(?:pro\s*max|pro|plus)?|(?:sony|索尼)\s*a\d+\w*|pocket\s*\d+)', card['title'])
@@ -273,7 +291,7 @@ class ProjectResearch:
                         (seller_id,json.dumps(profile,ensure_ascii=False,sort_keys=True),card.get('external_source',{}).get('imported_at') or self.clock()))
         return cards
 
-    def _request(self, task_id, cards, instruction, goal_snapshot=None):
+    def _request(self, task_id, cards, instruction, goal_snapshot=None, *, recommend_market_facets=False):
         task = self.require(task_id)
         snapshot = goal_snapshot or self.goal(task_id)
         goal = goals.prompt_goal(snapshot)
@@ -282,6 +300,7 @@ class ProjectResearch:
         instruction += '\n' + region_instruction(preference) + '\n' + MATCH_SEMANTICS
         ids = {c['listing_id'] for c in cards}
         evidence = build_candidate_evidence(self.config, task_id=task_id, listing_ids=sorted(ids))['candidates'] if ids else []
+        facet_options = ()
         if ids:
             from shopping_agent.market_baseline import project_market,bounded_reference,MARKET_GUIDANCE
             market=project_market(self.cards(task_id),snapshot['goal'],self.clock())
@@ -289,11 +308,20 @@ class ProjectResearch:
                 reference=market['references'].get(str(item['listing_id']))
                 if reference:item['local_market_reference']=dict(goal_revision=snapshot['revision'],**bounded_reference(reference))
             instruction+='\n'+MARKET_GUIDANCE
-        return self.runtime.build_request(task=dict(id=task_id, original_goal=task['goal'], effective_goal=goal),
+            if recommend_market_facets:
+                options = tuple(list(supported_facets(market).values())[:24])
+                if options:
+                    with self.db() as conn:
+                        previous = latest_facet_study(conn, task_id, snapshot['revision'])
+                    previous_keys = {option['key'] for option in json.loads(previous['options'])} if previous else set()
+                    if any(option['key'] not in previous_keys for option in options):
+                        facet_options = options
+        request = self.runtime.build_request(task=dict(id=task_id, original_goal=task['goal'], effective_goal=goal),
             messages=[dict(task_id=task_id, role='user', content=instruction)],
             candidates=[dict(task_id=task_id, listing_id=c['listing_id'], evidence_json=json.dumps(c, ensure_ascii=False)) for c in cards],
             evidence=[dict(task_id=task_id, listing_id=c['listing_id'], evidence_json=json.dumps(c, ensure_ascii=False)) for c in evidence],
             runs=[], allowed_listing_ids=ids)
+        return request.model_copy(update=dict(market_facet_options=facet_options)) if facet_options else request
 
     def enqueue_visual(self, approval):
         from shopping_agent.project_visual import enqueue
@@ -357,7 +385,9 @@ class ProjectResearch:
                 return prior[0]
             if automatic and conn.execute("SELECT 1 FROM studies s JOIN study_goal_bindings b ON b.study_id=s.id WHERE s.task_id=? AND s.state='failed' AND s.kind IN ('initial','incremental') AND b.goal_revision=? ORDER BY s.id DESC LIMIT 1", (task_id,goal_snapshot['revision'])).fetchone():
                 return None
-            active = conn.execute("SELECT s.id,b.goal_revision FROM studies s LEFT JOIN study_goal_bindings b ON b.study_id=s.id WHERE s.task_id=? AND s.state IN ('queued','running')", (task_id,)).fetchone()
+            active = conn.execute("""SELECT s.id,b.goal_revision FROM studies s
+                LEFT JOIN study_goal_bindings b ON b.study_id=s.id WHERE s.task_id=? AND s.state IN ('queued','running')
+                AND (s.state='running' OR COALESCE(b.proof,'')!='automatic_visual')""", (task_id,)).fetchone()
             if active:
                 if automatic or ids is None and question is None and active['goal_revision']==goal_snapshot['revision']:
                     return active[0]
@@ -397,7 +427,15 @@ class ProjectResearch:
                 pending_cards=[c for c in pending_cards if c['listing_id'] not in evidence_ids]
                 work['listing_ids']=[i for i in work['listing_ids'] if i not in evidence_ids]
                 work['automatic_ready']=work['automatic_ready'] and bool(work['listing_ids'])
-            selected = [index[i] for i in ids] if ids is not None else list({c['listing_id']:c for c in [*old_top,*pending_cards[:20-len(old_top)]]}.values())
+            if ids is not None:
+                selected = [index[i] for i in ids]
+            else:
+                # Reserve up to a normal batch for new evidence, even when the
+                # preceding report nominated every item in its input.
+                pending_ids = {card['listing_id'] for card in pending_cards}
+                reserve = min(20, len(pending_cards), max(1, policy['batch_size']))
+                carryover = [card for card in old_top if card['listing_id'] not in pending_ids][:20 - reserve]
+                selected = [*carryover, *pending_cards[:20 - len(carryover)]]
             if question and ids is None:
                 selected = list(index.values())[:20]
             elif ids is None and not pending_cards:
@@ -424,7 +462,7 @@ class ProjectResearch:
             if count < threshold and not waited:
                 return None
         instruction = question or ('请基于本次固定输入和已有证据研究选购目标。按配置分组比较观测挂牌价（不是成交价），明确理由、来源与未知项。'
-            '只返回 answer；不要发起工具操作或更改监控。候选只引用本次输入商品。未提供维修/信用信息必须保持未知。'
+            '只返回 answer；不要发起工具操作或更改监控。候选只引用本次输入商品，按推荐优先级排序。未提供维修/信用信息必须保持未知。'
             '本次最多20件，属于有限覆盖，不得声称已研究整个市场。')
         if _followup:
             instruction += ('\n本次为有限逐项补研，复用保存证据，不采集。必须使用现有 review_batch 协议，'
@@ -465,7 +503,10 @@ class ProjectResearch:
             instruction += '\n此前有效报告（历史研究摘要，并非最新原始事实）：\n' + previous['content'] + '\n请合并此前结论和本轮新证据，维护当前综合报告。对本轮没有刷新证据的旧结论注明局限。'
         if use_visual:
             instruction=instruction.replace('图片只有 URL，禁止声称已查看或核实图片。','图片URL本身不是视觉证据。')
-        request = self._request(task_id, selected, instruction, goal_snapshot)
+        publishes_report = bool(_integration or _calibration or (ids is None and question is None and seller_id is None))
+        request = self._request(task_id, selected, instruction, goal_snapshot, recommend_market_facets=publishes_report)
+        if publishes_report:
+            request = request.model_copy(update=dict(report_recommendations=True))
         if use_visual:
             from shopping_agent.project_visual import attach_saved
             request=attach_saved(self,request,goal_snapshot)
@@ -520,7 +561,9 @@ class ProjectResearch:
                     value=json.loads(old['context_json'])
                     if old['goal_revision']==goal_snapshot['revision'] and value.get('purpose')=='reassessment' and any((a['listing_id'],a['effective_key'])==(b['listing_id'],b['effective_key']) for a in value['items'] for b in context['items']):
                         return None
-            active = conn.execute("SELECT s.id,b.goal_revision FROM studies s LEFT JOIN study_goal_bindings b ON b.study_id=s.id WHERE s.task_id=? AND s.state IN ('queued','running')", (task_id,)).fetchone()
+            active = conn.execute("""SELECT s.id,b.goal_revision FROM studies s
+                LEFT JOIN study_goal_bindings b ON b.study_id=s.id WHERE s.task_id=? AND s.state IN ('queued','running')
+                AND (s.state='running' OR COALESCE(b.proof,'')!='automatic_visual')""", (task_id,)).fetchone()
             if active:
                 if automatic or ids is None and question is None and active['goal_revision']==goal_snapshot['revision']:
                     return active[0]
@@ -571,20 +614,27 @@ class ProjectResearch:
             for pending in conn.execute("SELECT * FROM studies WHERE state='queued' AND kind IN ('reassessment','integration')").fetchall():
                 if any(latest_signatures.get(pending['task_id'],{}).get(i)!=s for i,s in json.loads(pending['versions_json'])):
                     conn.execute("UPDATE studies SET state='superseded',error='证据再次变化，未执行过时快照；等待合并最新证据',finished_at=? WHERE id=?",(self.clock(),pending['id']))
-            candidates = conn.execute("SELECT s.*,b.proof AS binding_proof FROM studies s LEFT JOIN projects p ON p.task_id=s.task_id LEFT JOIN study_priorities q ON q.study_id=s.id LEFT JOIN study_goal_bindings b ON b.study_id=s.id WHERE s.state='queued' AND COALESCE(p.paused,0)=0 AND COALESCE(p.completed,0)=0 AND (b.proof NOT IN ('automatic_calibration','automatic_snapshot','automatic_followup','automatic_evidence') OR COALESCE(p.auto_research,0)=1) AND NOT EXISTS (SELECT 1 FROM studies active WHERE active.task_id=s.task_id AND active.state='running') ORDER BY COALESCE(q.priority,10) DESC,s.id").fetchall()
-            row = next((r for r in candidates if not (r['task_id'] in investigation_holds and r['binding_proof'] in {'automatic_calibration','automatic_snapshot','automatic_followup','automatic_evidence'})), None)
+            candidates = conn.execute("SELECT s.*,b.proof AS binding_proof FROM studies s LEFT JOIN projects p ON p.task_id=s.task_id LEFT JOIN study_priorities q ON q.study_id=s.id LEFT JOIN study_goal_bindings b ON b.study_id=s.id WHERE s.state='queued' AND COALESCE(p.paused,0)=0 AND COALESCE(p.completed,0)=0 AND (b.proof NOT IN ('automatic_calibration','automatic_snapshot','automatic_followup','automatic_evidence','automatic_window') OR COALESCE(p.auto_research,0)=1) AND NOT EXISTS (SELECT 1 FROM studies active WHERE active.task_id=s.task_id AND active.state='running') ORDER BY COALESCE(q.priority,10) DESC,s.id").fetchall()
+            row = next((r for r in candidates if not (r['task_id'] in investigation_holds and r['binding_proof'] in {'automatic_calibration','automatic_snapshot','automatic_followup','automatic_evidence','automatic_window'})), None)
             if not row:
                 return False
             conn.execute("UPDATE studies SET state='running' WHERE id=?", (row['id'],))
         if row['kind']=='visual':
             from shopping_agent.project_visual import run_claimed
             return run_claimed(self,row)
+        if row['kind'] in window_research.STUDY_KINDS:
+            return window_research.run_claimed(self, row)
         try:
             request = CodexRequest.model_validate_json(row['request_json'])
             result = self.runtime.run(request, run_id=(1 << 60) + row['id'], stage_callback=lambda stage: None)
-            result = CodexRuntime.parse_result(self.runtime, result.model_dump_json(), allowed_listing_ids=set(request.allowed_listing_ids))
+            result = CodexRuntime.parse_result(self.runtime, result.model_dump_json(),
+                allowed_listing_ids=set(request.allowed_listing_ids), report_recommendations=request.report_recommendations)
             if not isinstance(result, AnswerResult):
                 raise ValueError('本轮需要研究答案；模型提出的操作未执行，请在统一 AI 入口审查后确认。')
+            if result.market_facet_keys:
+                allowed_facets = {option.get('key') for option in request.market_facet_options}
+                result = result.model_copy(update=dict(
+                    market_facet_keys=[key for key in result.market_facet_keys if key in allowed_facets]))
             from shopping_agent.project_visual import validate_judgments, validate_saved_dependencies
             validate_saved_dependencies(self,request)
             validate_judgments(request,result)
@@ -717,12 +767,12 @@ class ProjectResearch:
                     ProjectInvestigations(self).propose(row['task_id'])
                     visual_planner=getattr(self,'visual_investigations',None)
                     if visual_planner is not None:
-                        visual_planner.after_text(row['task_id'])
+                        visual_planner.after_text(row['task_id'], row['id'] if publish_current else None)
             except Exception:
                 logging.getLogger(__name__).exception('Local investigation planning failed; saved research retained')
         return True
 
-    def retry(self, task_id, study_id):
+    def retry(self, task_id, study_id, *, expected_goal_revision=None):
         self.require(task_id)
         with self.db() as conn:
             conn.execute('BEGIN IMMEDIATE')
@@ -731,10 +781,19 @@ class ProjectResearch:
                 raise ValueError('Visual attempts cannot be resubmitted by generic text retry')
             if not row:
                 raise ValueError('仅支持重试本项目失败的研究。')
+            if expected_goal_revision is not None:
+                current = goals.current(conn, task_id)
+                binding = conn.execute('SELECT goal_revision FROM study_goal_bindings WHERE task_id=? AND study_id=?',
+                                       (task_id, study_id)).fetchone()
+                if not current or not binding or current['revision'] != expected_goal_revision or binding[0] != expected_goal_revision:
+                    raise goals.GoalConflict('选购目标已变化，请刷新后查看当前研究任务。')
+                policy = conn.execute('SELECT paused,completed FROM projects WHERE task_id=?', (task_id,)).fetchone()
+                if not policy or policy['paused'] or policy['completed']:
+                    raise ValueError('研究已暂停或项目已完成。')
             if conn.execute("SELECT 1 FROM studies WHERE task_id=? AND state IN ('queued','running')", (task_id,)).fetchone():
                 raise ValueError('已有研究正在执行。')
             conn.execute("UPDATE studies SET state='queued',error=NULL,finished_at=NULL WHERE id=?", (study_id,))
-            for listing_id, signature in json.loads(row['versions_json']):
+            for listing_id, signature in (() if row['kind'] in window_research.STUDY_KINDS else json.loads(row['versions_json'])):
                 if not row['kind'].startswith('seller:'):
                     conn.execute("UPDATE versions SET state='queued' WHERE task_id=? AND listing_id=? AND signature=?", (task_id, listing_id, signature))
         return {'id': study_id}
@@ -749,6 +808,7 @@ class ProjectResearch:
             live_policy = conn.execute('SELECT * FROM projects WHERE task_id=?',(task_id,)).fetchone()
             policy = {**(dict(live_policy) if live_policy else policy),**{key:goal_snapshot[key] for key in ('budget','hard_json','soft_json')}}
             current_report = goals.report_for(conn,task_id,goal_snapshot['revision'])
+            facet_study = latest_facet_study(conn, task_id, goal_snapshot['revision'], with_suggestions=True) if current_report else None
             calibrating = conn.execute("SELECT 1 FROM studies s JOIN study_goal_bindings b ON b.study_id=s.id WHERE s.task_id=? AND b.goal_revision=? AND s.kind IN ('initial','incremental') AND s.state='running' LIMIT 1",(task_id,goal_snapshot['revision'])).fetchone() is not None
             report = conn.execute('SELECT * FROM reports WHERE task_id=? ORDER BY id DESC LIMIT 1', (task_id,)).fetchone()
             report = current_report or report
@@ -809,6 +869,9 @@ class ProjectResearch:
                 report['goal_snapshot'] = dict(goal=report_goal['goal'],budget=report_goal['budget'],hard=json.loads(report_goal['hard_json']),soft=json.loads(report_goal['soft_json']))
         from shopping_agent.market_baseline import project_market
         market=project_market(cards,goal_snapshot['goal'],self.clock())
+        facet_suggestion = projected_facet_suggestion(market, facet_study)
+        if facet_suggestion:
+            market['facet_suggestion'] = facet_suggestion
         return dict(market=market,region_preference=region_preference(goal_snapshot['goal'], hard=json.loads(goal_snapshot['hard_json']), soft=json.loads(goal_snapshot['soft_json']), legacy_city=self.require(task_id)['city']), project={**self.require(task_id),'goal':goal_snapshot['goal']}, goal_context=dict(current_revision=goal_snapshot['revision'],original_goal=self.require(task_id)['goal'],report_current=current_report is not None,calibration=calibration,calibration_work=calibration_work,legacy_unmerged=legacy>goal_snapshot['legacy_revision_id'],updated_at=goal_snapshot['created_at'],automatic_calibration_supported=True), policy={**policy, 'hard': json.loads(policy['hard_json']), 'soft': json.loads(policy['soft_json'])},
             phase=phase, cards=cards, coverage=buckets, historical_coverage=historical_buckets, coverage_history=projected['history'], total=len(cards), eligible=sum(count for count in groups.values() if count>=2), comparison_groups=groups,
             pending=pending, research_work=research_work, evidence_work=evidence_work, integration_work=integration_work, report=dict(report) if report else None, changes=changes, favorites=favorites, studies=studies)
@@ -916,6 +979,7 @@ class ProjectResearch:
         recover_cleanup(self)
         with self.db() as conn:
             # Keep the exact failed input available for an explicit retry.
+            conn.execute("UPDATE studies SET state='failed',error='visual_service_interrupted',finished_at=? WHERE state='running' AND kind='visual'", (self.clock(),))
             conn.execute("UPDATE studies SET state='failed',error='服务重启，研究中断，可重试原快照',finished_at=? WHERE state='running'", (self.clock(),))
             conn.execute("UPDATE versions SET state='blocked' WHERE state='queued' AND NOT EXISTS (SELECT 1 FROM studies WHERE studies.task_id=versions.task_id AND studies.state='queued')")
         self.thread = threading.Thread(target=self._loop, name='secondpick-research', daemon=True)
@@ -925,9 +989,14 @@ class ProjectResearch:
         while not self.closed.wait(2):
             try:
                 self.settle_windows()
+                closing_projects = window_research.schedule(self)
+                if self.automatic_detail_tick:
+                    self.automatic_detail_tick()
                 with self.db() as conn:
                     ids = [r[0] for r in conn.execute('SELECT task_id FROM projects WHERE auto_research=1 AND paused=0 AND completed=0')]
                 for task_id in ids:
+                    if task_id in closing_projects:
+                        continue
                     try:
                         self.enqueue(task_id, automatic=True)
                     except ValueError:
@@ -964,6 +1033,8 @@ class ProjectResearch:
                 deadline = (datetime.fromisoformat(self.clock())+timedelta(seconds=duration_seconds)).isoformat() if mode=='timed' else None
                 run=conn.execute("INSERT INTO window_runs(monitor_id,state,started_at,deadline_at,initial_imported,initial_rounds) VALUES(?,'running',?,?,?,?)", (monitor['id'], self.clock(), deadline, monitor['imported'], monitor['rounds']))
                 conn.execute('INSERT INTO window_run_scopes VALUES(?,?)', (run.lastrowid,json.dumps({**scope,'mode':mode,'duration_seconds':duration_seconds})))
+                if mode == 'timed':
+                    window_research.enroll(conn, run.lastrowid, task_id, 0)
                 if request_key:
                     conn.execute('INSERT INTO window_requests VALUES(?,?,?)', (request_key,task_id,monitor['id']))
             return {'monitor_id': monitor['id']}
@@ -990,7 +1061,11 @@ class ProjectResearch:
                 monitor = self.monitors.control(run['task_id'], monitor['id'], 'stop')
             state = ('expired' if expired else 'failed' if monitor['error_code'] else 'completed') if monitor['state']=='stopped' else ('paused' if monitor['state']=='paused' else 'failed' if monitor['state']=='needs_attention' else 'running')
             with self.db() as conn:
-                conn.execute('UPDATE window_runs SET state=?,finished_at=?,error=? WHERE id=?', (state, self.clock() if state in {'expired','failed','completed'} else None, monitor['error_code'], run['id']))
+                conn.execute('BEGIN IMMEDIATE')
+                changed = conn.execute("UPDATE window_runs SET state=?,finished_at=?,error=? WHERE id=? AND state IN ('running','paused')", (state, self.clock() if state in {'expired','failed','completed'} else None, monitor['error_code'], run['id']))
+                if changed.rowcount and state == 'expired':
+                    with self.source_db() as source:
+                        window_research.seal(conn, source, run, monitor)
 
     def continue_window(self, monitor_id):
         with self.db() as conn:
@@ -1009,6 +1084,8 @@ class ProjectResearch:
                 for run in item['runs']:
                     scope=conn.execute('SELECT config_json FROM window_run_scopes WHERE run_id=?', (run['id'],)).fetchone()
                     run['config']=json.loads(scope[0]) if scope else None
+                    settling = bool(run['deadline_at'] and not run['finished_at'] and self.clock() >= run['deadline_at'])
+                    run['research_summary'] = window_research.status(conn, run, settling=settling)
                     with self.source_db() as source:
                         stats=source.execute('SELECT COUNT(*) AS records,COUNT(DISTINCT ls.listing_id) AS unique_listings FROM monitor_import_records mi JOIN listing_snapshots ls ON ls.id=mi.snapshot_id WHERE mi.task_id=? AND mi.source_task=? AND mi.imported_at>=? AND mi.imported_at<=?', (task_id,f"shopping-monitor-{row['monitor_id']}",run['started_at'],run['finished_at'] or self.clock())).fetchone()
                     run['counts']=dict(stats)
@@ -1074,6 +1151,8 @@ class ProjectResearch:
                 conn.execute("UPDATE window_runs SET state='stopped',finished_at=?,error=? WHERE monitor_id=? AND state IN ('running','paused')", (stamp,monitor['error_code'],monitor_id))
             deadline=(datetime.fromisoformat(stamp)+timedelta(seconds=window['duration_seconds'])).isoformat() if window['mode']=='timed' else None
             cursor=conn.execute("INSERT INTO window_runs(monitor_id,state,started_at,deadline_at,initial_imported,initial_rounds) VALUES(?,'running',?,?,?,?)", (monitor_id,stamp,deadline,monitor['imported'],monitor['rounds']))
+            if window['mode'] == 'timed':
+                window_research.enroll(conn, cursor.lastrowid, task_id, window_research.watermark(conn, task_id, monitor_id, schema='source.'))
             scope={key:monitor[key] for key in ('keyword','max_pages','max_items','interval_seconds','collect_seller_profiles')}
             conn.execute('INSERT INTO window_run_scopes VALUES(?,?)', (cursor.lastrowid,json.dumps({**scope,'mode':window['mode'],'duration_seconds':window['duration_seconds']})))
             conn.execute("""UPDATE source.monitors SET state='waiting',desired_state=NULL,error_code=NULL,

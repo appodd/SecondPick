@@ -41,6 +41,7 @@ class VisionProfiles:
     def __init__(self, store):
         self.store = store
         self.busy = None
+        self.codex_runtime = lambda: None
 
     @property
     def path(self):
@@ -124,8 +125,71 @@ class VisionProfiles:
             if p is None:
                 return EffectiveVisionSettings(enabled=False)
             valid = p.get('verification', {}).get('state') == 'verified' and p['verification'].get('revision') == p['revision']
-            return EffectiveVisionSettings(**p['config'], enabled=bool(d['enabled'] and valid and self.key_present(p)),
+            return EffectiveVisionSettings(**p['config'], enabled=bool(d.get('source', 'external') == 'external'
+                                          and d['enabled'] and valid and self.key_present(p)),
                                           profile_id=p['id'], profile_revision=p['revision'])
+
+    def codex_identity(self):
+        identify = getattr(self.codex_runtime(), 'image_configuration', None)
+        return identify() if identify else None
+
+    def interactive(self):
+        with self.store.lock:
+            d = self.document()
+            if d.get('source', 'external') != 'codex':
+                return self.effective()
+            check = d.get('codex_check', {})
+            binding = self.codex_identity()
+            verified = bool(binding and binding == check.get('binding'))
+            return EffectiveVisionSettings(
+                enabled=bool(d['enabled'] and verified), provider='codex', model='cli-default',
+                timeout_seconds=120, profile_id=f'codex:{binding}', profile_revision=d.get('codex_revision', 0))
+
+    async def source_action(self, kind, target, expected, request_key):
+        import asyncio
+        from shopping_agent.vision_connection import verify_codex_images
+
+        base, token = self.begin(expected, request_key, kind, target)
+        failure = None
+        try:
+            if kind != 'source' and base.get('source', 'external') != 'codex':
+                raise ProfileError('source_changed', '请先选择 Codex CLI。')
+            if kind == 'codex_verify':
+                binding = self.codex_identity()
+                try:
+                    if not binding or not await asyncio.to_thread(verify_codex_images, self.codex_runtime()):
+                        raise ValueError
+                    if binding != self.codex_identity():
+                        raise ValueError
+                except Exception:
+                    binding = None
+                    failure = ProfileError('codex_image_check_failed', 'Codex CLI 图片验证失败。请检查 CLI 登录、版本与模型能力。', 400)
+                def update(d):
+                    d['codex_check'] = {'binding': binding, 'checked_at': now()}
+                    d.update(enabled=False, codex_revision=d['revision'])
+            elif kind == 'codex_enable':
+                binding = self.codex_identity()
+                if not binding or binding != base.get('codex_check', {}).get('binding'):
+                    raise ProfileError('codex_image_check_required', '请先验证 Codex CLI 的图片能力。')
+                def update(d):
+                    d.update(enabled=True, codex_revision=d['revision'])
+            else:
+                def update(d):
+                    d.update(source=target, enabled=False, codex_revision=d['revision'])
+            self.commit(base, token, update, error=failure.code if failure else None)
+            if failure:
+                raise failure
+        except ProfileError as exc:
+            try:
+                self.commit(base, token, lambda d: None, error=exc.code)
+            except ProfileError:
+                pass
+            raise
+        finally:
+            with self.store.lock:
+                if self.busy == token:
+                    self.busy = None
+        return self.status()
 
     def status(self):
         from shopping_agent.vision import provider_for, provider_catalog
@@ -143,8 +207,15 @@ class VisionProfiles:
             operation = copy.deepcopy(d.get('operation'))
             if operation and operation['state'] == 'running' and not self.busy:
                 operation['state'] = 'interrupted'  # No implicit replay after restart.
-            return dict(revision=d['revision'], enabled=self.effective().enabled, current_id=d['current_id'],
+            binding = self.codex_identity()
+            check = d.get('codex_check', {})
+            codex_state = ('verifying' if self.busy and self.busy['kind'] == 'codex_verify' else
+                           'verified' if binding and binding == check.get('binding') else
+                           'failed' if check and not check.get('binding') else 'unverified')
+            return dict(revision=d['revision'], enabled=self.interactive().enabled, current_id=d['current_id'],
                 profiles=items, providers=provider_catalog(), operation=operation,
+                source=d.get('source', 'external'), codex=dict(available=bool(binding),
+                    state=codex_state, checked_at=check.get('checked_at')),
                 storage='windows_dpapi' if os.name == 'nt' else 'memory_until_restart',
                 legacy_requires_verification=bool(d.get('legacy_enabled') and not self.effective().enabled))
 
@@ -161,6 +232,10 @@ class VisionProfiles:
                 raise ProfileError('operation_busy', '另一项配置操作正在进行，请稍后再试。')
             token = dict(id=uuid.uuid4().hex, kind=kind, target=ident, state='running', started_at=now())
             d['revision'] += 1
+            if kind == 'codex_verify' and d.get('source') == 'codex':
+                # Rechecking revokes the previous grant before any model call.
+                d.update(enabled=False, codex_revision=d['revision'])
+                d.pop('codex_check', None)
             d['used_requests'] = (d['used_requests']+[request_key])[-256:]
             d['operation'] = token
             self.write(d)  # Durable reservation before reading credentials/network.
@@ -210,7 +285,7 @@ class VisionProfiles:
                 config=cfg, key_ref=ref, verification=dict(state='unverified', checked_at=None))
             if old and old['config'] == cfg and not key:
                 candidate = copy.deepcopy(old)
-            if old and base['enabled'] and base['current_id'] == ident and candidate != old:
+            if old and base.get('source', 'external') == 'external' and base['enabled'] and base['current_id'] == ident and candidate != old:
                 candidate['verification'] = await self.checked(candidate, validator)
                 if candidate['verification']['state'] != 'verified':
                     raise ProfileError(candidate['verification']['reason'], candidate['verification']['message'], 400)
@@ -240,16 +315,18 @@ class VisionProfiles:
         base, token = self.begin(expected, request_key, kind, ident)
         try:
             p = self.find(base, ident)
+            if kind == 'enable' and base.get('source', 'external') != 'external':
+                raise ProfileError('source_changed', '请先选择独立视觉模型。')
             if kind == 'enable' and ident != base['current_id']:
                 raise ProfileError('current_changed', '当前模型已变化，请重新核对。')
             verification = None
-            if kind in ('enable', 'verify') or kind == 'select' and base['enabled']:
+            if kind in ('enable', 'verify') or kind == 'select' and base['enabled'] and base.get('source', 'external') == 'external':
                 verification = await self.checked(p, validator)
             def update(d):
                 if verification is not None:
                     self.find(d, ident)['verification'] = verification
                 if verification and verification['state'] != 'verified':
-                    if kind == 'enable' or kind == 'verify' and d['current_id'] == ident:
+                    if d.get('source', 'external') == 'external' and (kind == 'enable' or kind == 'verify' and d['current_id'] == ident):
                         d['enabled'] = False
                     return
                 if kind == 'enable':
@@ -280,6 +357,8 @@ class VisionProfiles:
                 raise ProfileError('revision_changed', '配置已发生变化，请刷新后再关闭。')
             d['enabled'] = False
             d['revision'] += 1
+            if d.get('source') == 'codex':
+                d['codex_revision'] = d['revision']
             d['operation'] = dict(id=uuid.uuid4().hex, kind='disable', state='completed', finished_at=now())
             self.write(d)  # Invalidates any in-flight enable/select/edit commit.
             return self.status()
@@ -290,12 +369,15 @@ class VisionProfiles:
         base, token = self.begin(expected, request_key, 'delete', ident)
         try:
             p = self.find(base, ident)
-            if base['current_id'] == ident and base['enabled']:
+            external = base.get('source', 'external') == 'external'
+            if external and base['current_id'] == ident and base['enabled']:
                 raise ProfileError('current_enabled', '请先关闭视觉研究或切换当前模型，再删除此配置。')
             def update(d):
                 d['profiles'] = [p for p in d['profiles'] if p['id'] != ident]
                 if d['current_id'] == ident:
-                    d.update(current_id=None, enabled=False)
+                    d['current_id'] = None
+                    if external:
+                        d['enabled'] = False
             self.commit(base, token, update)
             self.discard(p.get('key_ref'))
         except ProfileError as exc:

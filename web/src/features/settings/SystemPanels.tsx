@@ -30,7 +30,13 @@ export function SystemErrors({ system }: { system: SystemState }) {
   return <>{errors.filter(([, error]) => error).map(([label, error]) => <div className="ss-notice ss-status-error" role="alert" key={label}>
     <strong>{uiText(label)}{t("暂不可用")}</strong><p>{uiText(error?.message)}{t("。这一部分的状态无法确认，其他已读取的数据仍可查看。")}</p>
     <ActionButton system={system} kind="refresh">{t("重新读取状态")}</ActionButton></div>)}
-    {system.action.error ? <div className="ss-notice ss-status-error" role="alert"><strong>{t("操作未完成")}</strong><p>{system.action.error.message}</p><p>{t("未确认成功。可修复原因后重试原操作。")}</p></div> : null}</>;
+    <SystemActionError system={system} /></>;
+}
+export function SystemActionError({ system }: { system: SystemState }) {
+  useLocale();
+  return system.action.error ? <div className="ss-notice ss-status-error" role="alert">
+    <strong>{t("操作未完成")}</strong><p>{uiText(system.action.error.message)}</p><p>{t("未确认成功。可修复原因后重试原操作。")}</p>
+  </div> : null;
 }
 export function ActionButton({ system, kind, children }: { system: SystemState; kind: Parameters<SystemState["action"]["mutate"]>[0]; children: React.ReactNode }) {
   useLocale();
@@ -127,7 +133,7 @@ export function EnginePanel({ system }: { system: SystemState }) {
   return <section className="ss-card"><div className="ss-panel-title"><Activity /><div><h2>{t("采集引擎")}</h2><p>{t("检查引擎配置、采集依赖及浏览器，不访问商品或验证闲鱼登录。")}</p></div><StatusBadge state={system.states.collection} /></div>
     <p>{t(system.states.collection.detail)}</p><p>{t("最近环境检查：")}{checked?.checked_at ? new Date(checked.checked_at).toLocaleString() : t("尚无结果")}</p>
     {checked?.checks.map(check => <div className="ss-row" key={check.code}><div><b>{({ configuration: t("引擎配置"), source: t("引擎安装"), revision: t("引擎版本兼容性"), python: t("Python 环境"), dependencies: t("采集依赖"), control_flow: t("采集控制流程"), browser: t("浏览器启动"), probe: t("探测进程") } as Record<string, string>)[check.code] ?? check.code}</b>{!check.ok ? <p>{engineCheckGuidance[check.code]?.detail}</p> : null}</div><ObservedServiceBadge system={system} source="engine" state={{ label: check.ok ? "通过" : check.code === 'source' ? "未安装" : "未通过", tone: system.engine.isError ? "unknown" : check.ok ? "good" : "warn", detail: "" }} /></div>)}
-    <details open={!checked?.ready} className="ss-notice neutral"><summary>{t("安装或修复采集环境")}</summary>
+    <details open={!system.engine.isError && !checked?.ready} className="ss-notice neutral"><summary>{t("安装或修复采集环境")}</summary>
       <p>{t("先停止当前工作台，在仓库根目录激活项目 Python 环境，然后运行：")}</p>
       <pre><code>python scripts/setup_monitor.py</code></pre>
       <p>{t("程序会获取固定版本引擎、准备独立依赖与用户级浏览器，并检查环境。已有配置与数据会保留；如遇本地修改或版本冲突，按终端提示处理，不要直接重置目录。")}</p>

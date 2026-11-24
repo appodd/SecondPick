@@ -154,7 +154,7 @@ test('settings reads local status without starting platform or model actions',as
   const writes:string[]=[];page.on('request',r=>{if(r.method()==='POST')writes.push(r.url())});
   await page.goto('/settings?section=codex');
   await expect(page.getByRole('heading',{name:'系统设置',exact:true})).toBeVisible();
-  await expect(page.getByText('后端已连接',{exact:true})).toBeVisible();
+  await expect(page.getByRole('region',{name:'系统状态'}).getByRole('link',{name:/^基础与采集环境 /})).toBeVisible();
   await expect(page.locator('.ss-row').filter({hasText:'版本与当前运行状态'}).getByText('未知',{exact:true})).toBeVisible();
   expect(writes).toEqual([]);
 });
@@ -215,7 +215,9 @@ test('unfinished configuration opened from a project restores its filters',async
 });
 test('failed browser status stays unknown and cannot open login',async({page})=>{
   await page.route('**/api/browser/status',r=>r.fulfill({status:503,json:{error:{code:'unavailable',message:'连接状态服务暂不可用'}}}));
-  await page.goto('/settings?section=xianyu');await expect(page.getByRole('alert')).toContainText('闲鱼状态暂不可用');
+  await page.goto('/settings?section=xianyu');
+  await expect(page.getByRole('region',{name:'系统状态'}).getByRole('link',{name:'闲鱼账户 状态暂不可确认'})).toBeVisible();
+  await expect(page.locator('.ss-section-read-error')).toContainText('闲鱼状态 · 连接状态服务暂不可用');
   await expect(page.getByRole('button',{name:'打开闲鱼登录窗口'})).toBeDisabled();
 });
 test('failed completion keeps readiness and never acknowledges saved settings',async({page})=>{
@@ -272,7 +274,13 @@ test('login verification keeps the primary button aligned and hides the previous
 test('expired account and unavailable CLI authorization remain separate',async({page})=>{
   await readiness(page);await page.route('**/api/browser/status',r=>r.fulfill({json:{auth_status:'invalid',enabled:true,max_pages:3,active_job:null,login_job:null}}));
   await page.route('**/api/setup/status',async r=>{const d=await(await r.fetch()).json();await r.fulfill({json:{...d,codex:{cli_available:true,auth_available:false,process_running:false,detail:'authentication required'}}})});
-  await page.goto('/settings');await expect(page.getByText('需要重新登录',{exact:true})).toBeVisible();await expect(page.getByText('授权未通过',{exact:true})).toBeVisible();
+  await page.goto('/settings');
+  const status = page.getByRole('region',{name:'系统状态'});
+  await status.getByRole('link',{name:'闲鱼账户 需要重新登录',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'闲鱼账户',exact:true})).toBeVisible();
+  await page.getByRole('navigation',{name:'系统配置'}).getByRole('button',{name:'AI 研究驱动',exact:true}).click();
+  await expect(page.locator('.ss-card').getByText('授权未通过',{exact:true}).first()).toBeVisible();
+  await expect(status.getByRole('link',{name:'闲鱼账户 需要重新登录',exact:true})).toBeVisible();
 });
 test('settings and wizard fit supported desktop viewports',async({page})=>{
   for(const width of [1440,1280,1024]){await page.setViewportSize({width,height:900});for(const url of ['/settings','/settings?section=xianyu','/onboarding']){await page.goto(url);await expect(page.getByRole('main')).toBeVisible();expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true)}}

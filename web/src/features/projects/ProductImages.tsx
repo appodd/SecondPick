@@ -46,7 +46,7 @@ export function ProductGallery({ images, title, complete = false, state, sourceC
   return <section className={compact ? "sp-gallery sp-gallery-compact" : "sp-gallery"} aria-label={t("商品图片")}>
     {!compact && <><div className="sp-between"><h3>{t("商品图片")}</h3><span>{urls.length} {" "}{t("张可浏览")}{sourceCount!==undefined?t(" · {0} 条已存来源", [sourceCount]):''}</span></div>
     {state==='waiting'||state==='preparing'?<p className="sp-photo-note" role="status">{state==='waiting'?t("封面等待后台准备"):t("正在准备一张封面")}{t("；不调用 AI，无需逐件确认。")}</p>:null}
-    {state==='source_missing'?<p className="sp-photo-note">{t("来源未提供可用商品图片，或历史采集未保存商品图片来源；不是图片加载失败。不会自动补抓历史商品。")}</p>:!urls.length&&sourceCount&&!['waiting','preparing'].includes(state??'')?<p className="sp-photo-note">{t("已保存图片链接，尚无可浏览缓存。可单独授权准备图片；不需要启用视觉模型。")}</p>:null}
+    {state==='source_missing'?<p className="sp-photo-note">{t("来源未提供可用商品图片，或历史采集未保存商品图片来源；不是图片加载失败。不会自动补抓历史商品。")}</p>:!urls.length&&sourceCount&&!['waiting','preparing'].includes(state??'')?<p className="sp-photo-note">{t("已保存图片链接，尚无可浏览的图片。")}</p>:null}
     {sourceCount!==undefined&&sourceCount>urls.length&&urls.length>0?<p className="sp-photo-note">{t("其余")}{" "}{sourceCount-urls.length} {" "}{t("条来源尚未准备或缓存不可用；不代表 AI 已查看。")}</p>:null}
     {!complete ? <p className="sp-photo-note">{t("当前接口仅提供首图，完整图片列表尚未接入。")}</p> : null}
     </>}

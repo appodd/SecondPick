@@ -77,6 +77,316 @@ def approve(p,listing,decision=True):
     return req.id
 
 
+def test_visual_suggestions_use_current_unresolved_criteria_without_submitting(visual):
+    from shopping_agent.visual_decisions import plan
+
+    p, listing, _, _, wire, _, _ = visual
+    study = p.enqueue(p.task_id, ids=[listing], request_key='saved-configuration-research')
+    criteria = [
+        dict(criterion_id='surface', description='外观无严重磕碰', priority='soft', source_refs=['task_goal']),
+        dict(criterion_id='memory', description='iMac 内存至少 16 GB', priority='hard', source_refs=['task_goal']),
+        dict(criterion_id='gpu', description='核对显卡型号', priority='hard', source_refs=['task_goal']),
+        dict(criterion_id='repairs', description='核对内存是否拆修过', priority='hard', source_refs=['task_goal']),
+        dict(criterion_id='battery', description='电池健康良好', priority='hard', source_refs=['task_goal']),
+        dict(criterion_id='ports', description='有 USB-C 接口', priority='hard', source_refs=['task_goal']),
+    ]
+    judgments = [dict(criterion_id=c['criterion_id'], status='UNKNOWN', reason='截图尚未核对',
+                      source_type='missing', evidence_refs=[]) for c in criteria]
+    judgments[2].update(status='CONFLICT', source_type='seller_claim', evidence_refs=['card:1', 'detail:1'])
+    judgments[-1].update(status='MET', source_type='seller_claim', evidence_refs=['card:1'])
+    result = dict(candidate_ids=[listing], research=dict(criteria=criteria, assessments=[
+        dict(listing_id=listing, judgments=judgments, conclusion='conditional', summary='缺少配置证据')
+    ]))
+    with p.db() as conn:
+        conn.execute("UPDATE studies SET state='completed', result_json=? WHERE id=?", (json.dumps(result), study))
+
+    decision = plan(p, p.task_id, listing)
+    assert decision['action'] == 'needs_analysis'
+    assert [item['criterion_id'] for item in decision['suggested_checks']] == ['gpu', 'memory', 'surface']
+    assert '图片内容还需查看' in decision['reasons'][0]
+    assert not decision['automatic_ready']
+    assert not wire['calls'] and not wire['credential_calls'] and not p.runtime.requests
+
+    with p.db() as conn:
+        conn.execute("UPDATE studies SET versions_json='[]' WHERE id=?", (study,))
+    assert plan(p, p.task_id, listing)['suggested_checks'] == []
+
+
+def test_codex_source_checks_synthetic_pixels_and_requires_one_scoped_grant(visual, tmp_path):
+    from uuid import uuid4
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from shopping_agent.vision_settings import VisionSettingsStore
+    from shopping_agent.web.vision_profile_routes import register
+    from shopping_agent.web.visual_routes import register_visual_routes
+
+    p, listing, media, _, wire, _, product_image = visual
+    origin = 'http://localhost'
+    app = FastAPI()
+    store = VisionSettingsStore(tmp_path / 'isolated-vision-config')
+    app.state.vision_settings = store
+    app.state.project_research = p
+    p.visual_settings_reader = store.profiles.interactive
+    palette = {(255, 0, 0): 'red', (0, 0, 255): 'blue',
+               (0, 255, 0): 'green', (255, 255, 0): 'yellow'}
+
+    class Runtime:
+        binding = 'executable-a'
+        fail_check = False
+
+        def __init__(self):
+            self.calls = []
+
+        def image_configuration(self):
+            return self.binding
+
+        def run_image_json(self, prompt, images, schema, *, timeout_seconds):
+            self.calls.append((prompt, images, schema, timeout_seconds))
+            if 'colors' in schema['properties']:
+                assert images[0][1] != product_image and len(images) == 1
+                with Image.open(io.BytesIO(images[0][1])) as chart:
+                    colors = [palette[chart.getpixel((x, y))] for y in (32, 96, 160) for x in (32, 96, 160)]
+                return json.dumps({'colors': colors[:-1] if self.fail_check else colors})
+            assert images == (('image/png', product_image),)
+            return json.dumps(wire['reply'])
+
+    runtime = app.state.codex_runtime = Runtime()
+    register(app, store)
+    register_visual_routes(app)
+    api = f'/api/projects/{p.task_id}/listings/{listing}'
+
+    with TestClient(app, base_url=origin, headers={'origin': origin}) as client:
+        def setting(path, method='PUT', **payload):
+            revision = client.get('/api/vision/profiles').json()['revision']
+            return client.request(method, f'/api/vision/{path}', json=dict(
+                expected_revision=revision, request_key=uuid4().hex, **payload))
+
+        assert setting('source', source='codex').json()['enabled'] is False
+        assert setting('feature', enabled=True).status_code == 409
+        assert setting('codex/verify', 'POST').status_code == 400
+        assert not runtime.calls
+        runtime.fail_check = True
+        assert setting('codex/verify', 'POST', verification_confirmed=True).status_code == 400
+        assert not store.profiles.interactive().enabled
+        runtime.fail_check = False
+        verified = setting('codex/verify', 'POST', verification_confirmed=True).json()
+        assert verified['codex']['state'] == 'verified' and verified['enabled'] is False
+        assert setting('feature', enabled=True).json()['enabled']
+        assert not store.read().enabled  # Independent vision policies cannot use this grant.
+
+        def confirm():
+            preview = client.post(api + '/visual-approval/preview',
+                                  json={'media_ids': [media], 'purpose': 'Read the saved photo'}).json()
+            assert preview['scope']['cost_estimate']['usd'] is None
+            assert preview['scope']['provider'] == 'codex'
+            ticket = client.post(api + '/visual-approval/confirm', json={
+                'approval_id': preview['approval_id'], 'scope_sha256': preview['scope_sha256'], 'confirmed': True}).json()
+            return dict(execution_ticket=ticket['execution_ticket'], scope_sha256=preview['scope_sha256'],
+                        execution_confirmed=True, upload_authorized=True,
+                        downstream_text_authorized=True, budget_accepted=True)
+
+        stale = confirm()
+        assert setting('source', source='external').status_code == 200
+        assert setting('source', source='codex').status_code == 200
+        assert setting('feature', enabled=True).json()['enabled']
+        with pytest.raises(ValueError, match='confirmed_scope_changed'):
+            client.post(api + '/visual-analysis/execute', json=stale)
+        grant = confirm()
+        assert len(runtime.calls) == 2
+        result = client.post(api + '/visual-analysis/execute', json=grant).json()
+        assert result['state'] == 'completed' and result['current_usable']
+        view = client.get(api + '/visual-evidence').json()
+        assert view['observations'][0]['provider'] == 'codex'
+        assert view['observations'][0]['independently_verified'] is False
+        assert len(runtime.calls) == 3 and not wire['calls'] and not wire['credential_calls']
+        runtime.binding = 'changed-cli-version'
+        assert not client.get('/api/vision/profiles').json()['enabled']
+        assert not client.get(api + '/visual-evidence').json()['execution_enabled']
+        assert setting('feature', enabled=True).status_code == 409
+
+
+def test_automatic_visual_status_distinguishes_selected_models_from_defaults(research, tmp_path):
+    from shopping_agent.vision_settings import VisionSettingsStore
+    from shopping_agent.visual_investigations import VisualInvestigations
+
+    store = VisionSettingsStore(tmp_path / 'isolated-vision-source')
+    service = VisualInvestigations(research, store, automatic_allowed=lambda config: config.enabled)
+    task = research.task_id
+    assert service.automatic_status(task)['configured'] is False
+
+    store.save(VisionSettings())
+    external = service.automatic_status(task)
+    assert (external['configured'], external['provider'], external['model']) == (True, 'deepseek', 'deepseek-flash')
+    assert not external['ready']
+
+    profiles = store.profiles
+    profiles.write(dict(profiles.document(), source='codex'))
+    codex = service.automatic_status(task)
+    assert (codex['configured'], codex['provider'], codex['model']) == (True, 'codex', 'cli-default')
+    assert codex['scope'] != external['scope']
+
+
+def test_automatic_visual_uses_saved_text_and_cached_pixels_with_durable_limits(visual, tmp_path, monkeypatch):
+    from datetime import datetime, timedelta
+    from shopping_agent.project_chat import ProjectChat
+    from shopping_agent.project_visual import AutomaticVisualLimits
+    from shopping_agent.visual_reviews import ReviewInput, review
+    from shopping_agent.vision_settings import VisionSettingsStore
+    from shopping_agent.visual_investigations import VisualInvestigations
+    from shopping_agent.web.visual_routes import evidence_view
+
+    p, listing, _, _, wire, _, image_bytes = visual
+    task = p.task_id
+    store = VisionSettingsStore(tmp_path / 'isolated-automatic-config')
+    profiles = store.profiles
+    binding = ['test-cli']
+    profiles.codex_identity = lambda: binding[0]
+    profiles.write(dict(profiles.document(), source='codex', enabled=True,
+                        codex_check={'binding': binding[0]}, codex_revision=1))
+    p.visual_settings_reader = profiles.interactive
+    service = p.visual_investigations = VisualInvestigations(p,store,automatic_allowed=lambda cfg:cfg.enabled)
+    submissions = []
+    text_requests = []
+    soft_only = set()
+
+    def cache(new_listing, color):
+        data = png(color)
+        path = p.config.media_dir/f'{new_listing}-{color}.png'
+        path.write_bytes(data)
+        with p.source_db() as conn:
+            add_media_asset(conn,new_listing,'product_image_url',
+                            f'https://img.alicdn.com/{new_listing}-{color}.png',str(path))
+        return data
+
+    blocked = ingest(p,price='8000')
+    cache(blocked,'yellow')
+    second_image = cache(listing,'green')
+    cache(listing,'blue')  # The third available photo cannot enter this request.
+    unknown_price = ingest(p,price='')
+    cache(unknown_price,'white')
+    ingest(p,price='5000',title='Second eligible item without cached images')
+
+    def text(request, **kwargs):
+        text_requests.append(request)
+        soft = set(request.allowed_listing_ids) <= soft_only
+        criterion = dict(criterion_id='memory', description='核对外观磨损' if soft else '内存至少16GB',
+                         priority='soft' if soft else 'hard', source_refs=['task_goal'])
+        return AnswerResult.model_validate(dict(type='answer',content='Saved provisional text results.',
+            candidate_ids=sorted(request.allowed_listing_ids),research=dict(criteria=[criterion],assessments=[
+                dict(listing_id=ident,judgments=[dict(criterion_id='memory',status='UNKNOWN',reason='文字未提及',
+                    source_type='missing',evidence_refs=[])],conclusion='conditional',summary='待核对')
+                for ident in sorted(request.allowed_listing_ids)])))
+
+    def see(prompt, images, schema, *, timeout_seconds):
+        payload = json.loads(prompt.split('Evidence JSON:\n',1)[1])
+        submissions.append((payload['listing_id'],images))
+        assert timeout_seconds==40
+        reply = dict(wire['reply'],listing_id=payload['listing_id'])
+        reply['observations'] = [dict(reply['observations'][0],affects_criteria=['hard_1'],
+                                      visible_content='32 GB in the settings screenshot',subject='label')]
+        return json.dumps(reply)
+
+    monkeypatch.setattr(p.runtime,'run',text)
+    monkeypatch.setattr(p.runtime,'run_image_json',see)
+    def visual_states():
+        with p.db() as conn:
+            return [dict(r) for r in conn.execute("SELECT * FROM studies WHERE kind='visual' ORDER BY id")]
+
+    assert not service.automatic_status(task)['enabled']
+    scope = service.automatic_status(task)['scope']
+    initial = AutomaticVisualLimits(listings_per_batch=1, images_per_listing=2, requests_per_day=2)
+    assert service.save_automatic(task,expected_revision=0,enabled=True,expected_scope=scope,limits=initial)['active']
+    assert not submissions and not visual_states()  # Permission itself spends nothing.
+    source = p.enqueue(task)
+    assert p.execute_next()
+    assert not submissions
+    assert p.overview(task)['report']['study_id']==source
+    assert [r['state'] for r in visual_states()]==['queued']
+    service.after_text(task,source)
+    assert len(visual_states())==1
+    assert p.execute_next()
+    assert submissions==[(listing,(('image/png',image_bytes),('image/png',second_image)))]
+    dto=evidence_view(p,task,listing)
+    finding=dto['observations'][0]
+    assert finding['decision_relevant'] and finding['automatic']
+    assert finding['review_state']=='pending_review' and not dto['accepted_observation_ids']
+    assert p.overview(task)['report']['study_id']==source
+    chat = ProjectChat(p,p.runtime)
+    chat.send(task,message='What should I verify?',ids=[listing],request_key='no-unreviewed-image',
+              expected_goal_revision=p.goal(task)['revision'])
+    assert 'visual_evidence' not in text_requests[-1].review_context
+    review(p,task,listing,finding['study_id'],ReviewInput(observation_id=finding['id'],
+        action='accept',reason='The screenshot visibly says 32 GB.',expected_revision=0))
+    chat.send(task,message='What can I read in the saved screenshot?',ids=[listing],
+              request_key='use-reviewed-image',expected_goal_revision=p.goal(task)['revision'])
+    saved = text_requests[-1].review_context['visual_evidence']['observations']
+    assert [item['id'] for item in saved]==[finding['id']]
+    assert len(submissions)==1  # Agent chat reuses text observations without attaching pixels again.
+
+    next_listing = ingest(p)
+    cache(next_listing,'orange')
+    p.enqueue(task,ids=[next_listing],request_key='automatic-vision-second')
+    assert p.execute_next()
+    assert [r['state'] for r in visual_states()]==['completed','queued']
+    # The changed runtime cannot inherit a queued authorization.
+    binding[0]='changed-cli'
+    assert not service.automatic_status(task)['active']
+    assert p.execute_next()
+    assert [r['state'] for r in visual_states()]==['completed','failed']
+    assert len(submissions)==1
+    profiles.write(dict(profiles.document(),codex_check={'binding':binding[0]},codex_revision=2))
+    with pytest.raises(ValueError,match='automatic_visual_scope_changed'):
+        service.save_automatic(task,expected_revision=1,enabled=True,expected_scope=scope)
+    assert service.save_automatic(task,expected_revision=1,enabled=True,expected_scope=service.automatic_status(task)['scope'])['active']
+    third = ingest(p)
+    cache(third,'purple')
+    p.enqueue(task,ids=[third],request_key='automatic-vision-capped')
+    assert p.execute_next()
+    assert len(visual_states())==2  # Failed/preflight attempts also count toward the cap.
+    assert len(submissions)==1
+
+    # A previously granted project must not silently inherit the new defaults.
+    policy = service.policy(task)
+    policy['automatic'].pop('limits')
+    from shopping_agent.vision import encode
+    VisionSettingsStore(service.root)._write(service._path(task),encode(policy))
+    assert service.automatic_status(task)['limits']==initial.model_dump()
+    future = (datetime.fromisoformat(p.clock())+timedelta(days=1,seconds=2)).isoformat()
+    monkeypatch.setattr(p,'clock',lambda:future)
+    defaults = AutomaticVisualLimits()
+    assert service.save_automatic(task,expected_revision=2,enabled=True,
+        expected_scope=service.automatic_status(task)['scope'],limits=defaults)['limits']==defaults.model_dump()
+    group = [ingest(p) for _ in range(4)]
+    for ident in group:
+        for color in ('red','green','blue'):
+            cache(ident,color)
+    source_new = p.enqueue(task,ids=group,request_key='automatic-vision-three-listings')
+    assert p.execute_next()
+    service.after_text(task,source_new)
+    assert [r['state'] for r in visual_states()][-3:]==['queued']*3
+    assert len(visual_states())==5 and len(submissions)==1
+
+    # A regular text batch can run before all three visual jobs finish.
+    text_next = ingest(p)
+    soft_only.add(text_next)
+    for color in ('red','green','blue'):
+        cache(text_next,color)
+    text_id = p.enqueue(task)
+    assert text_id not in {r['id'] for r in visual_states()}
+    assert p.execute_next() and len(submissions)==1
+    with p.db() as conn:
+        rows = [json.loads(r[0])['visual'] for r in conn.execute("""
+            SELECT x.context_json FROM studies s JOIN study_evidence_context x ON s.id=x.study_id
+            WHERE s.kind='visual' AND s.state='queued' ORDER BY s.id""")]
+    assert [len(r['images']) for r in rows]==[3,3,3,2]
+    assert rows[-1]['approval']['listing_id']==text_next
+    revoked = service.save_automatic(task,expected_revision=3,enabled=False)
+    assert not revoked['active']
+    assert [r['state'] for r in visual_states()][-4:]==['superseded']*4
+    assert not p.execute_next() and len(submissions)==1
+
+
 def capture(setup,data=None,approval=None,transport=None):
     p,listing,media=setup;calls=[]
     def http(url,ip,deadline,cap):calls.append((url,ip));return 200,{'content-type':'not-trusted'},data or png()
@@ -228,6 +538,27 @@ def test_visual_service_payload_parser_and_artifacts_without_cli(visual,monkeypa
     artifacts=p.config.media_dir/'visual-research'/str(job)
     assert {f.name for f in artifacts.iterdir()}=={'attempt.json','raw-before-parse.json','execution.json'}
     assert all('synthetic-credential-only' not in f.read_text(encoding='utf-8') for f in artifacts.iterdir())
+
+
+def test_other_listings_history_does_not_block_or_hide_this_listing_evidence(visual):
+    from shopping_agent.web.visual_routes import evidence_view
+
+    p, listing, _, approval, wire, _, _ = visual
+    task = p.task_id
+    first = p.enqueue_visual(approval)
+    assert p.execute_next()
+    with p.db() as conn:
+        for index in range(101):
+            row = conn.execute("""INSERT INTO studies(task_id,kind,state,request_json,versions_json,
+                snapshot_at,created_at,request_key) VALUES(?,'visual','completed','{}','[]',?,?,?)""",
+                (task,p.clock(),p.clock(),f'unrelated-visual-{index}'))
+            conn.execute('INSERT INTO study_goal_bindings VALUES(?,?,?,?)',
+                         (row.lastrowid,task,approval.goal_revision,'confirmed_visual'))
+            conn.execute('INSERT INTO study_evidence_context VALUES(?,?)',(row.lastrowid,
+                json.dumps({'visual':{'approval':{'listing_id':listing+index+1}}})))
+    assert evidence_view(p,task,listing)['observations'][0]['study_id']==first
+    second = p.enqueue_visual(approval.model_copy(update={'id':'distinct-check','analysis_purpose':'核对配件'}))
+    assert second!=first and len(wire['calls'])==1
 
 
 def visual_result(listing,ref):

@@ -6,6 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from shopping_agent.codex_runtime import resolve_codex_bin
 from shopping_agent.config import AppConfig
 from shopping_agent.doctor import run_doctor
 from shopping_agent.user_settings import UserSettings
@@ -47,8 +48,10 @@ class SetupStatus(BaseModel):
     can_start_research: bool
 
 
-def check_codex_availability(timeout_seconds: int = 10) -> CodexStatus:
-    codex_path = shutil.which("codex")
+def check_codex_availability(
+    timeout_seconds: int = 10, *, codex_bin: str = "codex", cwd: str | None = None
+) -> CodexStatus:
+    codex_path = shutil.which(resolve_codex_bin(codex_bin))
     if codex_path is None:
         return CodexStatus(
             cli_available=False,
@@ -63,6 +66,7 @@ def check_codex_availability(timeout_seconds: int = 10) -> CodexStatus:
             text=True,
             timeout=timeout_seconds,
             shell=False,
+            cwd=cwd,
         )
     except (OSError, subprocess.SubprocessError):
         return CodexStatus(
@@ -83,13 +87,16 @@ def build_setup_status(
     config: AppConfig,
     settings: UserSettings,
     check_browser: bool = True,
+    *,
+    codex: CodexStatus | None = None,
 ) -> SetupStatus:
     del check_browser
     environment = [
         SetupCheck(name=result.name, ok=result.ok, detail=result.detail)
         for result in run_doctor(config, check_browser=False)
     ]
-    codex = check_codex_availability()
+    if codex is None:
+        codex = check_codex_availability(codex_bin=config.codex_bin)
     try:
         profile_present = config.browser_profile_dir.is_dir() and any(
             config.browser_profile_dir.iterdir()

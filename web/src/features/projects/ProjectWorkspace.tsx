@@ -20,11 +20,12 @@ import { Investigations } from "./Investigations";
 import { EvidenceChanges } from "./EvidenceChanges";
 import { Modal, Panel, views, pageDescriptions } from "./projectUi";
 import { Overview } from "./Overview";
+import { ProjectGuide } from "./ProjectGuide";
 import { Products } from "./Products";
 import { Shortlist } from "./Shortlist";
 import { Research } from "./Research";
 import { Monitors } from "./Monitors";
-import { AgentButton, ProjectAgentLauncher, ProjectAgentProvider, SharedAgentPanel } from "./ProjectAgent";
+import { ProjectAgentLauncher, ProjectAgentProvider, SharedAgentPanel } from "./ProjectAgent";
 import { ProjectCreator } from "./ProjectCreator";
 import { MonitorCreator } from "./MonitorCreator";
 import "./projects.css";
@@ -37,7 +38,6 @@ import type { TaskListResponse } from "../../api/types";
 import { contextHref, entryHref, useEntryHref, useViewScrollRestoration, workspaceReturn } from "./contextNavigation";
 import { forgetWorkspaceProject, rememberWorkspace, rememberedWorkspace } from "./workspaceLocation";
 import { GoalAdjustment, GoalContinuityProvider } from "./GoalContinuity";
-import { defaultAgentScope } from "./agentContext";
 import { ContextReturnLink } from "./ContextReturnLink";
 import { marketHref } from "../market/marketAnalysis";
 
@@ -151,6 +151,9 @@ export function ProjectWorkspace() {
       navigate(source.searchParams.get("view") === next ? back.href : `/projects/${id}?view=${next}`);
     } else setParams({ view: next });
   }
+  function openOverviewView(next: string) {
+    navigate(contextHref(id, `/projects/${id}?view=${next}`, `${location.pathname}${location.search || "?view=overview"}`));
+  }
   async function action(fn: () => Promise<unknown>) {
     if (actionPending.current) return;
     actionPending.current = true;
@@ -167,6 +170,21 @@ export function ProjectWorkspace() {
     }
   }
   const data = project.data;
+  const isComparableMarket = view === "products" && params.get("display") === "market" && !!data?.market;
+  function openListingMarket(listingId: number) {
+    setListing(undefined);
+    if (isComparableMarket) {
+      const next = new URLSearchParams(params);
+      if (next.get("marketFor") !== String(listingId)) next.delete("market_layer");
+      next.set("marketFor", String(listingId));
+      next.set("market_view", "listing");
+      setParams(next);
+    } else {
+      navigate(contextHref(id, marketHref(id, listingId), `${location.pathname}${location.search || "?view=overview"}`));
+    }
+  }
+  const projectNavTitle = (data?.project.id === id ? data.project.title.trim() : "")
+    || tasks.data?.items.find(task => task.id === id)?.title.trim();
   // The successful create response is enough to open the next form. Do not
   // uncover the previous page while list/overview queries catch up.
   const monitorProject = createdProject && (monitorDraft || (params.get("setup") === "1" && createdProject.id === id))
@@ -212,7 +230,6 @@ export function ProjectWorkspace() {
             </option>
           ))}
         </select>
-        <div className="sp-side-label">{t("选购项目")}</div>
         <button className="sp-new" onClick={() => setNewProject(true)}>
           <Plus size={17} />
           {t("新建选购项目")}</button>
@@ -228,7 +245,7 @@ export function ProjectWorkspace() {
         </div>
         {id > 0 ? (
           <section className="sp-nav-group" aria-labelledby="project-nav-label">
-            <div className="sp-side-label" id="project-nav-label">{t("当前项目")}</div>
+            <div className="sp-side-label" id="project-nav-label" title={projectNavTitle}>{projectNavTitle || t("当前项目")}</div>
             <nav aria-label={t("当前项目")}>
               {[{ title: t("决策与商品"), items: views.slice(0, 3) }, { title: t("采集与研究执行"), items: views.slice(3) }].map(group => <div className="sp-project-nav-section" role="group" aria-label={group.title} key={group.title}>
               <div className="sp-nav-subheading" aria-hidden="true">{group.title}</div>
@@ -310,24 +327,23 @@ export function ProjectWorkspace() {
           <>
             <div className="sp-breadcrumb">
               {t("选购项目 /")}{data.project.title} /{" "}
-              {views.find(([key]) => key === view)?.[1]}{data.policy.budget !== null ? t(" · 预算 ¥{0}", [data.policy.budget.toLocaleString()]) : ""}
+              {isComparableMarket ? t("挂牌行情") : views.find(([key]) => key === view)?.[1]}{data.policy.budget !== null ? t(" · 预算 ¥{0}", [data.policy.budget.toLocaleString()]) : ""}
             </div>
-            <div className="sp-heading">
+            <div className={view === "overview" ? "sp-heading sp-overview-heading" : "sp-heading"}>
               <div>
                 <h1>
-                  {views.find(([key]) => key === view)?.[1]}
+                  {isComparableMarket ? t("挂牌行情") : views.find(([key]) => key === view)?.[1]}
                 </h1>
-                <p className="sp-page-description">{view === "monitors" ? <>{t("管理搜索与采集计划，查看运行状态；采集到的商品可在")}<Link to={contextHref(id, `/projects/${id}?view=products`, `${location.pathname}${location.search || "?view=monitors"}`)}>{t("「全部商品」")}</Link>{t("中查看。")}</> : view === "research" ? <>{t("基于")}<Link to={contextHref(id, `/projects/${id}?view=products`, `${location.pathname}${location.search || "?view=research"}`)}>{t("「全部商品」")}</Link>{t("与当前选购目标开展研究，也可针对指定商品或问题深入分析。")}</> : pageDescriptions[view as keyof typeof pageDescriptions]}</p>
+                <p className="sp-page-description">{isComparableMarket ? t("按可比条件查看项目中已保存的挂牌价格。") : view === "monitors" ? <>{t("管理搜索与采集计划，查看运行状态；采集到的商品可在")}<Link to={contextHref(id, `/projects/${id}?view=products`, `${location.pathname}${location.search || "?view=monitors"}`)}>{t("「全部商品」")}</Link>{t("中查看。")}</> : pageDescriptions[view as keyof typeof pageDescriptions]}</p>
               </div>
-              <div className="sp-actions">
-                {view === "research" ? <AgentButton className="sp-primary" scope={{ ...defaultAgentScope(data, "research"), question: "深入研究这些商品，请重点关注：" }}><Plus size={15} />{t("新建研究任务")}</AgentButton> : null}
+              {view === "overview" ? <ProjectGuide key={id} data={data} go={openOverviewView} /> : <div className="sp-actions">
                 {view === "monitors" ? <button
                   className="sp-primary sp-new-monitor-action"
                   onClick={() => setMonitorDraft(true)}
                 >
                   <Plus size={15} />
                   {t("新建监控")}</button> : null}
-              </div>
+              </div>}
             </div>
             {project.isRefetchError ? (
               <p className="sp-error" role="status">
@@ -339,13 +355,13 @@ export function ProjectWorkspace() {
               </p>
             ) : null}
             <ContextReturnLink project={id} />
-            {data.region_preference?.legacy_unverified ? <aside className="sp-muted" role="note"><p>{t("历史地区偏好「")}{data.region_preference.legacy_city}{t("」待确认。")}{data.report ? t("旧报告中的地区相关结论需复核。") : null}</p><details className="sp-copy-help"><summary>{t("地区来源与调整")}</summary><p>{t("历史城市「")}{data.region_preference.legacy_city}{t("」的来源待确认，记录已保留，不据此优先推荐同城商品。")}{data.report ? t("旧报告可能受旧版地区排序影响，请核对地区相关结论；需要调整时可确认选购条件或手动研究。") : t("可在调整选购条件中明确地区要求。")}</p></details></aside> : null}
+            {!isComparableMarket && data.region_preference?.legacy_unverified ? <aside className="sp-muted" role="note"><p>{t("历史地区偏好「")}{data.region_preference.legacy_city}{t("」待确认。")}{data.report ? t("旧报告中的地区相关结论需复核。") : null}</p><details className="sp-copy-help"><summary>{t("地区来源与调整")}</summary><p>{t("历史城市「")}{data.region_preference.legacy_city}{t("」的来源待确认，记录已保留，不据此优先推荐同城商品。")}{data.report ? t("旧报告可能受旧版地区排序影响，请核对地区相关结论；需要调整时可确认选购条件或手动研究。") : t("可在调整选购条件中明确地区要求。")}</p></details></aside> : null}
 
             {view === "overview" ? (
               <Overview
                 key={`overview-${id}`}
                 data={data}
-                go={next => navigate(contextHref(id, `/projects/${id}?view=${next}`, `${location.pathname}${location.search || "?view=overview"}`))}
+                go={openOverviewView}
                 select={openListing}
                 openImageEvidence={openListingImages}
                 busy={busy}
@@ -373,7 +389,7 @@ export function ProjectWorkspace() {
               />
             ) : null}
             {view === "research" ? (
-              <Research data={data} action={action} busy={busy} select={openListing} />
+              <Research key={id} data={data} action={action} busy={busy} select={openListing} />
             ) : null}
           </>
         ) : null}
@@ -410,10 +426,10 @@ export function ProjectWorkspace() {
             ) : evidence.data && productDrawer ? <ProjectListingDetails evidence={evidence.data} project={data} busy={busy} action={action} error={error}
               openImageEvidence={listingSection === "images"}
               onQuestion={() => setListing(undefined)}
-              onMarket={() => { setListing(undefined); navigate(contextHref(id, marketHref(id, listing), `${location.pathname}${location.search || "?view=overview"}`)); }}
+              onMarket={() => openListingMarket(listing)}
               additional={<><Investigations id={id} listing={listing} /><EvidenceChanges data={data} listing={listing} /></>} /> : evidence.data ?
               <ListingEvidencePanel taskId={id} project={data} evidence={evidence.data} beforeQuestion={() => setListing(undefined)}
-                marketReference={() => { setListing(undefined); navigate(contextHref(id, marketHref(id, listing), `${location.pathname}${location.search || "?view=overview"}`)); }}
+                marketReference={() => openListingMarket(listing)}
                 sellerResearch={<SellerResearch id={id} listing={listing} evidence={evidence.data} studies={data.studies} />}
                 imageUrls={data.cards.filter(card => card.listing_id === listing && card.image_url).map(card => card.image_url!)} /> : null}
           </div>

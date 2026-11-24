@@ -6,25 +6,40 @@ import { VisualInvestigationEntry } from "./VisualInvestigation";
 import { ObservationReview } from "./ObservationReview";
 import { useQuery } from "@tanstack/react-query";
 import { request } from "../../api/client";
-import { validObservations, highImpact, type VisualObservation } from "./visualPresentation";
+import { validObservations, currentFindings, highImpact, type VisualObservation } from "./visualPresentation";
 import "./visual-evidence.css";
 
 export interface VisualView {
   task_id:number; listing_id:number; goal_revision:number; state:string;
   approval_allowed:boolean; approval_blocked_reason:string; execution_enabled:boolean;
+  configuration_enabled?:boolean;
   images:{media_id:number; sha256:string; width:number; height:number; source_url:string}[];
   observations:{id:string; listing_id:number; study_id:number; run_id:string; media_id:number; sha256:string;
     visible_content:string; limited_inference:string; uncertainty:string; status:string; provider:string; model:string;
     review_state:string; independently_verified:false; mode:string; freshness?:"fresh"|"stale"|"invalid"|"unknown";freshness_reasons?:string[];
     subject?:string;affects_criteria?:string[];origin?:string;source_type?:string;review_reason?:string;
+    automatic?:boolean;decision_relevant?:boolean;
     original_visible_content?:string;original_limited_inference?:string;original_uncertainty?:string;human_review_action?:string;review_revision?:number;review_history?:{revision:number;action:string;reason:string}[];
     references:{study_id:number; criterion_id:string; status:string}[]}[];
   dependency_signature?:string;accepted_observation_ids?:string[];
   rejected_observations:number; unavailable_images:number;
   failures:{study_id:number; state:string; reason:string;error_code?:string}[];
-  visual_decision?:{action:string;state:string;reasons:string[];gates:string[];reusable_observation_ids:string[];execution_enabled:false;dependent_studies?:{study_id:number;state:string;observation_ids:string[]}[]};
+  visual_decision?:{action:string;state:string;reasons:string[];gates:string[];reusable_observation_ids:string[];execution_enabled:false;
+    suggested_checks?:{criterion_id:string;description:string;priority:"hard"|"soft";status:"UNKNOWN"|"CONFLICT"}[];
+    dependent_studies?:{study_id:number;state:string;observation_ids:string[]}[]};
 }
 
+export function ImageFindings({taskId,rows,decision=false}:{taskId:number;rows:VisualObservation[];decision?:boolean}) {
+  if (!rows.length) return null;
+  return <section className="visual-current-findings" aria-label={t(decision?"购买相关的图片发现":"图片发现")}>
+    <h4>{t(decision?"购买相关的图片发现":"图片发现")}</h4>
+    <ul>{rows.map(o=><li key={o.id}>
+      <strong>{decision?`#${o.listing_id} · `:""}{o.visible_content}</strong>
+      <small>{o.review_state==="pending_review"?t("AI 图片观察 · 待复核"):t("AI 图片观察 · 非独立核验")}{o.uncertainty ? ` · ${o.uncertainty}` : ""}</small>
+      <a href={`/api/projects/${taskId}/listings/${o.listing_id}/visual-images/${o.media_id}?sha256=${encodeURIComponent(o.sha256)}`} target="_blank" rel="noreferrer">{t("查看来源图片 #")}{o.media_id}</a>
+    </li>)}</ul>
+  </section>;
+}
 
 const freshnessReasons:Record<string,string>={
   same_pixels_goal_and_analysis:"图片、目标与分析版本一致",image_content_changed:"图片内容已变化",goal_changed:"选购目标已变化",
@@ -48,22 +63,24 @@ export function VisualEvidence({taskId,listingId,studyId,referencedByStudy,onQue
   }, [compact, initiallyOpen]);
   const base=`/api/projects/${taskId}/listings/${listingId}`;
   const query=useQuery({queryKey:["visual-evidence",taskId,listingId,studyId],retry:false,
-    queryFn:()=>request<VisualView>(studyId?`/api/projects/${taskId}/visual-studies/${studyId}`:`${base}/visual-evidence`),staleTime:0});
+    queryFn:()=>request<VisualView>(studyId?`/api/projects/${taskId}/visual-studies/${studyId}`:`${base}/visual-evidence`),staleTime:0,
+    refetchInterval: q=>!studyId&&q.state.data?.configuration_enabled?15000:false});
   const data=query.data;
   const available = !query.error && data && Array.isArray(data.images) && Array.isArray(data.observations);
   const compactStatus = query.isLoading ? t("读取状态…") : !available ? t("视觉证据暂不可用")
     : !data.execution_enabled ? t("视觉执行已关闭") : !data.approval_allowed ? t("暂不能发起审批") : null;
+  const findings=compact&&available ? currentFindings(validObservations(data,taskId,listingId)) : [];
   function panel(content?: ReactNode) {
-    return compact ? <details className="sp-listing-visual" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+    return compact ? <><ImageFindings taskId={taskId} rows={findings}/><details className="sp-listing-visual" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
       <summary ref={summary}>
         <span className="sp-listing-visual-icon"><Image size={16} aria-hidden="true" /></span>
         <span className="sp-listing-visual-label">
-          <span>{t(available && data.execution_enabled ? "分析图片" : "查看图片分析")}</span>
+          <span>{t(findings.length ? "图片依据与高级操作" : available && data.execution_enabled ? "分析图片" : "查看图片分析")}</span>
           {compactStatus && <small className="sp-listing-visual-status">{compactStatus}</small>}
         </span>
         <ChevronDown className="sp-listing-visual-chevron" size={15} aria-hidden="true" />
       </summary>{open && content}
-    </details> : content;
+    </details></> : content;
   }
   if (compact && !open) return panel();
   if(query.isLoading)return panel(<section className="inspector-block"><h3>{t("图片观察与审批")}</h3><p role="status">{t("正在读取本地视觉证据…")}</p></section>);
@@ -76,7 +93,7 @@ export function VisualEvidence({taskId,listingId,studyId,referencedByStudy,onQue
     <h3>{t("图片观察与审批")}</h3><p>{t("卖家声明、未检查图片、AI 图片观察与独立核验是不同证据。AI 看图不等于实物已核验。")}</p>
     {!studyId&&referencedByStudy===undefined&&listingId!==undefined?<VisualInvestigationEntry taskId={taskId} listingId={listingId}/>:null}
     {referencedByStudy!==undefined?<p>{t("仅列出研究 #")}{referencedByStudy} {" "}{t("实际引用且当前可追溯的观察；原始判断保留，失效来源不会补造成有效证据。")}</p>:null}
-    {data.visual_decision?<div aria-label={t("视觉研究决策")}><p>{data.visual_decision.reasons.join("；")}</p>
+    {data.visual_decision?<div aria-label={t("视觉研究决策")}><p>{data.visual_decision.reasons.map(reason => t(reason)).join("；")}</p>
       <p>{t("当前可复用")}{" "}{data.visual_decision.reusable_observation_ids.length} {" "}{t("条观察。决策不会自动执行或安排研究。")}</p>
       {data.visual_decision.dependent_studies?.some(s=>s.state!=="fresh")?<p role="status">{t("已有研究判断引用的视觉证据需要重新评估；原结果保留，不自动复评或整合报告。")}</p>:null}
       {data.visual_decision.action==="needs_analysis"&&data.visual_decision.gates.length?<p>{t("仍需满足审批、预算或当前调度条件；本阶段不开放真实执行。")}</p>:null}</div>:null}

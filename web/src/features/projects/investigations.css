@@ -1,8 +1,14 @@
 .sp-investigations { margin-block: 20px; min-width: 0; }
 .sp-investigations .sp-between { gap: 12px; flex-wrap: wrap; }
 .sp-investigations h2 { font-size: 1.05rem; margin: 0; }
+.sp-investigations h3 { font-size: 14px; margin: 0 0 10px; }
+.sp-investigations > .sp-investigation-suggestions { margin-bottom: 16px; }
+.sp-investigations:not(.sp-panel) { margin-block: 0; }
 .sp-investigation-row { padding-block: 16px; border-top: 1px solid var(--border, #e5eaf2); overflow-wrap: anywhere; }
 .sp-investigation-row p { margin-block: 8px; }
+.sp-investigation-row .sp-investigation-basis strong { color: var(--sp-ink, #253552); margin-inline-end: 5px; }
 .sp-investigation-row .sp-actions { flex-wrap: wrap; gap: 8px; margin-block: 12px; }
+.sp-investigation-confirm { margin-top: 10px; padding: 10px 14px; border-radius: 8px; background: #eff4ff; }
+.sp-investigation-confirm .sp-actions { margin-bottom: 0; }
 .sp-investigation-row small { color: #8290a6; }
 @media (max-width: 600px) { .sp-investigations button { white-space: normal; max-width: 100%; } .sp-investigations .sp-between { align-items: flex-start; } }

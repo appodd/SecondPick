@@ -184,5 +184,9 @@
 .sp-photo-loading{position:absolute;inset:0;background:linear-gradient(110deg,#eef2f8,#fafbfe,#eef2f8);pointer-events:none}
 .sp-photo-loading+img{position:relative}
 .sp-auto-cover{margin:12px 0;padding:10px 14px;border:1px solid #e3eaf2;border-radius:10px;font-size:13px;overflow-wrap:anywhere}.sp-auto-cover p{margin:8px 0}.sp-auto-cover input{width:auto;margin-right:6px}
-.sp-gallery-prepare{margin:12px 0;padding:12px;border:1px solid #e3eaf2;border-radius:10px;overflow-wrap:anywhere;min-width:0}
-.sp-gallery-prepare label{display:block;margin:8px 0}.sp-gallery-prepare input[type=checkbox]{width:auto;margin-right:6px}.sp-gallery-prepare small{display:block;overflow-wrap:anywhere}
+.sp-gallery-download { width: fit-content; max-width: 100%; min-width: 0; font-size: 12px; color: var(--sp-muted); overflow-wrap: anywhere; }
+.sp-gallery-download fieldset { min-width: 0; margin: 0; padding: 8px 12px 12px; border: 1px solid var(--sp-line); border-radius: 10px; }
+.sp-gallery-download legend { color: var(--sp-text); font-weight: 650; }
+.sp-gallery-download .sp-actions { margin-top: 8px; }
+.sp-gallery-download p { margin: 4px 0; }
+.sp-gallery-download ul { padding-inline-start: 18px; }

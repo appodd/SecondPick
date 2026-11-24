@@ -21,7 +21,7 @@ const focusableSelector = [
 export interface ResponsiveDrawerProps {
   children: ReactNode;
   title: string;
-  triggerLabel: string;
+  triggerLabel?: string;
   side?: "left" | "right";
   triggerIcon?: ReactNode;
   open?: boolean;
@@ -125,7 +125,7 @@ export function ResponsiveDrawer({
 
   return (
     <>
-      <button
+      {triggerLabel ? <button
         ref={triggerRef}
         className="icon-button app-shell__drawer-trigger"
         type="button"
@@ -135,7 +135,7 @@ export function ResponsiveDrawer({
         onClick={() => setOpen(true)}
       >
         {triggerIcon ?? <PanelRightOpen aria-hidden="true" size={18} />}
-      </button>
+      </button> : null}
       {open ? (
         <div
           className="responsive-drawer__backdrop"

@@ -2,11 +2,13 @@
 
 将对应场景的模板复制给**具备本机终端与文件操作能力的外部 AI Agent**。无需提前填写一长串参数；让 Agent 先检查当前目录、已有安装和服务，再询问必要的信息。日常使用时，可以在模板后补一句想找的商品或想完成的操作。
 
-外部 Agent 负责帮助部署、运行和操作 SecondPick；SecondPick 内部 AI Runtime 负责商品研究，目前文字研究使用 Codex CLI。外部 Agent 可用不代表内部研究已配置好。基础采集不需要 Codex CLI；AI 增强模式需要额外配置 CLI 与账号授权，项目自动研究另行授权，默认不授权。视觉模型始终可选。
+外部 Agent 负责帮助部署、运行和操作 SecondPick；SecondPick 内部 AI Runtime 负责商品研究，目前文字研究使用 Codex CLI。外部 Agent 可用不代表内部研究已配置好。基础采集不需要 Codex CLI；AI 增强模式需要额外配置 CLI 与账号授权。自动研究按项目授权，新建项目表单默认勾选，可在创建前取消。视觉模型始终可选。
 
 [首次部署](#首次部署) · [更新现有安装](#更新现有安装) · [日常使用](#日常使用) · [English templates](#english-templates)
 
 返回项目介绍：[简体中文](../README.md#快速开始) · [English](../README.en.md#quick-start)。具体安装步骤见[使用指南](user-guide.md)，升级前核对[开发说明](DEVELOPMENT.md)和[隐私边界](PRIVACY.md)。
+
+具备 Skill 支持的 Agent 可使用 [secondpick-setup](../skills/secondpick-setup/SKILL.md) 执行安装、升级和配置排障。安装细节仍以本仓库的文档为准。
 
 ## 中文模板
 
@@ -38,7 +40,14 @@
 和账号授权。外部 Agent 的模型配置不等于 SecondPick 内部 Runtime 已配置。
 若本机已有 Codex CLI 和有效授权，先检查版本、服务进程可访问的命令路径及认证
 是否满足 SecondPick 要求；满足就复用，不重复安装或要求重新登录，不读取凭据内容。
-只有缺失、失效或不兼容时才说明需要补充的安装或授权步骤。
+从工作台实际使用的启动环境执行 `codex login status`。如果该环境的默认查找会选中
+另一套 CLI，将已验证可用的绝对路径写入当前工作台配置的顶层 `codex_bin`，
+按原启动方式重新加载配置，再在「AI 研究驱动」检查授权。保留当前启动环境的登录目录。
+如果普通 PowerShell 显示已登录而工作台仍失败，按使用指南「命令行已登录但工作台授权未通过」
+核对 CLI、Windows 用户和登录目录。后台若由受限终端启动且无法读取授权，待任务结算后，
+由同一 Windows 用户在普通 PowerShell 按原配置正常停启。以工作台的「授权可用」验收，
+并保留研究进程的沙箱和审批设置。已有授权无法复用时，再请我本人登录。
+只有缺少兼容 CLI 时才补充安装。
 视觉模型始终可选，商品图片处理能力按实际需要准备。
 
 默认保留已有数据、配置和未提交改动。写入持久化配置前说明路径与具体改动，
@@ -78,6 +87,7 @@
 已有引擎版本冲突、修改或未知目录时，保留现场并按程序提示处理，不强制 checkout 或覆盖。
 如需 AI，先检查并复用已有兼容的 Codex CLI 和有效授权，避免重复安装或授权；
 不覆盖独立引擎本地改动，不启动多个实例共用数据库。需要用户登录时由本人完成。
+终端已登录而工作台授权未通过时，按使用指南排查启动环境差异，并在正式工作台重新检测。
 涉及自动研究授权或监控范围变化，单独展示并确认，不把升级视为授权。
 
 用本地诊断检查并恢复原启动方式，不默认执行真实采集或付费模型调用。
@@ -102,7 +112,7 @@
 
 只采集时不依赖 Codex CLI，不发起 AI 解析、研究或追问。
 需要研究时检查 SecondPick 内部 Codex CLI 和账号授权，展示目标版本、商品范围
-及可能的模型调用；自动研究需项目单独授权，默认不授权，视觉模型可选。
+及可能的模型调用。代用户通过 API 创建项目时，需取得该项目的自动研究授权才能传入 `auto_research: true`。视觉模型可选。
 外部 Agent 可用不代表内部研究 Runtime 就绪，也不代表已授权自动研究。
 
 登录失效、验证码或平台限制交由我本人按正常流程处理，不绕过验证，
@@ -151,9 +161,17 @@ Codex CLI and account authentication. The external Agent's model configuration d
 configure SecondPick's internal Runtime. If Codex CLI is already installed and authenticated,
 check its version, command availability to the service process, and authentication status
 against SecondPick's requirements without reading credentials. Reuse it when compatible;
-do not reinstall or request login again. Explain additional steps only when installation
-or authentication is missing, invalid, or incompatible. Vision is optional; prepare image processing
-capabilities only as needed.
+do not reinstall or request login again. Run `codex login status` in the workbench's launch
+environment. If the default lookup selects a different CLI, set the verified absolute path
+as top-level `codex_bin` in the active workbench configuration. Reload with the existing
+launch method, preserve its login directory, and check authorization in AI Research Runtime.
+If a regular PowerShell session reports a valid login and SecondPick cannot see it, compare
+the executable, Windows user, and login directory. If a restricted terminal launched
+the workbench and prevents it from reading the login, restart it from regular PowerShell
+as the same Windows user, using the existing configuration after active work settles.
+Keep research sandbox and approval settings in place. Verify authorization from the actual
+workbench. Ask me to log in only if the existing authorization cannot be reused.
+Vision is optional. Prepare image processing capabilities only as needed.
 
 Preserve existing data, configuration, and uncommitted changes. Explain the paths and
 changes before persistent configuration writes. Confirm changes not already authorized;
@@ -192,6 +210,8 @@ configuration, login profiles, and data locations; record the original commit an
 Update code and required dependencies according to the docs. Preserve Basic or AI-enhanced
 mode and existing permissions. When AI is needed, inspect and reuse compatible existing
 Codex CLI and valid authentication rather than reinstalling or requesting login again.
+If the terminal and workbench disagree on authorization, follow the user guide's CLI
+troubleshooting steps and recheck authorization in the actual workbench.
 After stopping the relevant services normally, run python scripts/setup_monitor.py in
 the original project environment to prepare or repair collection dependencies. For a
 default installation, restart with shopping-agent-web; no manual --config assembly is needed.
@@ -231,9 +251,10 @@ scope confirmation flow.
 
 Collection-only use requires no Codex CLI and must not trigger AI drafting, research,
 or follow-up calls. For research, check SecondPick's internal Codex CLI and authentication;
-show the goal version, listing scope, and potential model calls. Automatic research needs
-separate project authorization and is off by default; vision is optional. The external
-Agent being available does not imply that internal research is ready or authorized.
+show the goal version, listing scope, and potential model calls. The new-project form
+selects automatic research by default and lets the user clear it before saving. Obtain
+project authorization before enabling it on the user's behalf through the API. Vision is
+optional. The external Agent being available does not imply that internal research is ready or authorized.
 
 Let me handle expired login, verification challenges, and platform restrictions normally.
 Do not bypass verification, read or print credentials, message sellers, negotiate,

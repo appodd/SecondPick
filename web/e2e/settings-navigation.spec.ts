@@ -28,6 +28,94 @@ async function manyProjects(page: Page, count: number) {
 }
 test.afterEach(async ({ page }) => page.unrouteAll({ behavior: "wait" }));
 
+test("vision sources have separate controls and require explicit verification", async ({ page }, info) => {
+  let state = { source: "external", revision: 0, enabled: false, current_id: null,
+    storage: "windows_dpapi", profiles: [], providers: [],
+    codex: { available: true, state: "unverified", checked_at: null as string | null } };
+  const sourceResponse = Promise.withResolvers<void>();
+  const writes: string[] = [];
+  await page.route("**/api/vision/**", async route => {
+    const req = route.request();
+    if (req.method() === "GET") return route.fulfill({ json: state });
+    const endpoint = new URL(req.url()).pathname;
+    const body = req.postDataJSON();
+    expect(body.expected_revision).toBe(state.revision);
+    writes.push(endpoint);
+    if (endpoint.endsWith("/source")) {
+      await sourceResponse.promise;
+      state = { ...state, source: body.source, enabled: false };
+    }
+    if (endpoint.endsWith("/verify")) {
+      expect(body.verification_confirmed).toBe(true);
+      state.codex.state = "verified";
+      state.codex.checked_at = "2026-11-23T11:00:00Z";
+    }
+    if (endpoint.endsWith("/feature")) {
+      expect(state.codex.state).toBe("verified");
+      state.enabled = body.enabled;
+    }
+    state.revision++;
+    return route.fulfill({ json: state });
+  });
+  await page.setViewportSize({ width: 932, height: 897 });
+  await page.goto("/settings?section=vision");
+  const systemStatus = page.getByRole("region", { name: "系统状态", exact: true });
+  await expect(systemStatus.getByRole("link", { name: "视觉模型 已关闭" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("radio", { name: "独立视觉模型" })).toBeChecked();
+  await expect(page.getByRole("region", { name: "独立模型配置" }).getByRole("button", { name: "添加第一个配置" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /添加.*配置/ })).toHaveCount(1);
+  expect(writes).toEqual([]);
+  const sourceGroup = page.getByRole("group", { name: "图片分析来源" });
+  const relativeSourceTop = () => sourceGroup.evaluate(group =>
+    group.getBoundingClientRect().top - group.closest(".vision-settings")!.getBoundingClientRect().top);
+  const initialSourceTop = await relativeSourceTop();
+  const codexSource = page.getByRole("radio", { name: "复用 Codex CLI" });
+  try {
+    await codexSource.click();
+    await expect(sourceGroup).toHaveAttribute("aria-busy", "true");
+    expect(await relativeSourceTop()).toBeCloseTo(initialSourceTop, 1);
+    await expect(page.getByText("正在处理，请勿重复提交…")).toHaveCount(0);
+  } finally {
+    sourceResponse.resolve();
+  }
+  await expect(codexSource).toBeChecked();
+  expect(await relativeSourceTop()).toBeCloseTo(initialSourceTop, 1);
+  await expect(page.locator(".vision-notice")).toHaveCount(0);
+  const toggle = page.getByRole("switch", { name: "启用视觉研究" });
+  await expect(toggle).toBeEnabled();
+  await expect(toggle).toHaveAccessibleDescription("打开时会先验证图片能力。");
+  await expect(page.locator(".vision-codex").getByRole("button", { name: "验证图片能力" })).toBeVisible();
+  page.once("dialog", async dialog => {
+    expect(dialog.message()).toContain("验证通过后将开启视觉研究");
+    await dialog.dismiss();
+  });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  expect(writes).toEqual(["/api/vision/source"]);
+  page.once("dialog", dialog => dialog.accept());
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await expect(systemStatus.getByRole("link", { name: "视觉模型 已启用" })).toBeVisible();
+  expect(writes).toEqual(["/api/vision/source", "/api/vision/codex/verify", "/api/vision/feature"]);
+  await page.locator(".sp-language select").selectOption("en");
+  await expect(page.getByRole("radio", { name: "Use Codex CLI" })).toBeChecked();
+  await expect(page.getByRole("switch", { name: "Enable visual research" })).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByRole("region", { name: "Separate model configurations" })).toHaveCount(0);
+  await expect(page.locator(".vision-feature").getByText(/Codex CLI/)).toBeVisible();
+  await expect(page.locator(".vision-codex").getByText("Connection Verified")).toBeVisible();
+  await expect(page.locator(".vision-codex .vision-help")).toBeVisible();
+  await expect(page.locator(".vision-notice")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Add configuration" })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath("codex-vision-settings.png"), fullPage: true });
+  await page.locator(".sp-language select").selectOption("zh-CN");
+  await page.getByRole("radio", { name: "独立视觉模型" }).click();
+  await expect(page.getByRole("radio", { name: "独立视觉模型" })).toBeChecked();
+  await expect(systemStatus.getByRole("link", { name: "视觉模型 已关闭" })).toBeVisible();
+  expect(await relativeSourceTop()).toBeCloseTo(initialSourceTop, 1);
+  await expect(page.locator(".vision-notice")).toHaveCount(0);
+});
+
 test("settings preserves the mounted workspace rail, selected project, source and single settings entry", async ({ page }, info) => {
   const writes: string[] = [];
   page.on("request", request => { if (!["GET", "HEAD"].includes(request.method())) writes.push(request.url()); });
@@ -71,6 +159,8 @@ test("settings retains natural project list sizing and independent scrolling wit
     await manyProjects(page, count);
     await page.setViewportSize({ width: 1440, height: 780 });
     await page.goto("/projects/1?view=research");
+    await expect(page.locator("#project-nav-label")).toHaveAttribute("title", /选购项目 1 · 足够长/);
+    await expect(page.locator("#project-nav-label")).toHaveCSS("font-weight", "650");
     const list = page.getByRole("region", { name: "选购项目列表", exact: true });
     while (await list.getByRole("button", { name: /显示更多项目/ }).count()) await list.getByRole("button", { name: /显示更多项目/ }).click();
     await list.evaluate(node => { node.scrollTop = 80; });
@@ -95,6 +185,37 @@ test("settings retains natural project list sizing and independent scrolling wit
   }
 });
 
+test("settings groups unread statuses and refreshes them without starting checks", async ({ page }) => {
+  let unavailable = true;
+  const writes: string[] = [];
+  page.on("request", request => { if (request.method() !== "GET") writes.push(request.url()); });
+  const failure = { status: 503, json: { error: { code: "offline", message: "隔离测试读取失败" } } };
+  await page.route("**/api/browser/status", route => route.fulfill(unavailable ? failure : { json: {
+    auth_status: "verified", active_job: null, login_job: null, max_pages: 3, enabled: true,
+  } }));
+  await page.route("**/api/monitor-engine/check", route => route.fulfill(unavailable ? failure : { json: {
+    result: { ready: true, checked_at: new Date().toISOString(), checks: [{ code: "configuration", ok: true }] },
+  } }));
+
+  await page.goto("/settings?section=overview");
+  const status = page.getByRole("region", { name: "系统状态", exact: true });
+  await expect(status.getByRole("link", { name: "基础与采集环境 状态暂不可确认" })).toBeVisible();
+  await expect(status.getByRole("link", { name: "闲鱼账户 状态暂不可确认" })).toBeVisible();
+  await expect(page.locator(".ss-section-read-error")).toHaveCount(1);
+  const engine = page.locator(".ss-card").filter({ has: page.getByRole("heading", { name: "采集引擎", exact: true }) });
+  await expect(engine.getByText("状态暂不可确认", { exact: true })).toBeVisible();
+  await expect(engine.locator("details")).not.toHaveAttribute("open");
+  await status.getByRole("link", { name: "闲鱼账户 状态暂不可确认" }).click();
+  await expect(page.locator(".ss-section-read-error")).toContainText("闲鱼状态");
+  await expect(page.locator(".ss-section-read-error")).not.toContainText("采集环境");
+  unavailable = false;
+  await page.getByRole("button", { name: "刷新状态", exact: true }).click();
+  await expect(status.getByRole("link", { name: "闲鱼账户 已验证" })).toHaveAttribute("aria-current", "page");
+  await expect(status.getByRole("link", { name: "基础与采集环境 检查通过" })).toBeVisible();
+  await expect(page.locator(".ss-section-read-error")).toHaveCount(0);
+  expect(writes).toEqual([]);
+});
+
 test("unfinished setup is prominent inside settings, while completed setup keeps only the compact rerun", async ({ page }) => {
   await page.route("**/api/settings", async route => {
     const response = await route.fetch();
@@ -102,7 +223,8 @@ test("unfinished setup is prominent inside settings, while completed setup keeps
   });
   await page.goto("/settings");
   await expect(page).toHaveURL(/\/settings$/);
-  await expect(page.getByRole("heading", { name: "准备你的选购工作台", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "应用基础检查", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "使用引导", exact: true })).toHaveCount(0);
   await page.getByRole("link", { name: "继续首次配置 →", exact: true }).click();
   await expect(page).toHaveURL(/\/onboarding\?/);
   await expect(page.getByRole("navigation", { name: "使用引导步骤", exact: true })).toBeVisible();

@@ -43,7 +43,11 @@ def evidence_view(research,task,listing,study_filter=None,*,inv=None,audit=None)
     valid={(i['media_id'],i['sha256']):i for i in images}
     observations=[];rejected=0;failures=[];runs=[];seen=set()
     with research.db() as conn:
-        rows=conn.execute("SELECT s.id,s.state,s.request_json,x.context_json,b.goal_revision FROM studies s JOIN study_evidence_context x ON x.study_id=s.id JOIN study_goal_bindings b ON b.study_id=s.id WHERE s.task_id=? AND s.kind='visual' ORDER BY s.id DESC LIMIT 50",(task,)).fetchall()
+        rows=conn.execute("""SELECT s.id,s.state,s.request_json,x.context_json,b.goal_revision FROM studies s
+            JOIN study_evidence_context x ON x.study_id=s.id JOIN study_goal_bindings b ON b.study_id=s.id
+            WHERE s.task_id=? AND s.kind='visual'
+              AND CASE WHEN json_valid(x.context_json) THEN json_extract(x.context_json,'$.visual.approval.listing_id') END=?
+            ORDER BY s.id DESC LIMIT 50""",(task,listing)).fetchall()
         consumers=conn.execute("SELECT id,result_json FROM studies WHERE task_id=? AND kind!='visual' AND state='completed' ORDER BY id DESC LIMIT 100",(task,)).fetchall()
     references={}
     for row in consumers:
@@ -55,7 +59,8 @@ def evidence_view(research,task,listing,study_filter=None,*,inv=None,audit=None)
                     for ref in j['evidence_refs']:
                         references.setdefault(ref,[]).append({'study_id':row['id'],'criterion_id':j['criterion_id'],'status':j['status']})
         except (ValueError,KeyError,TypeError):continue
-    current_goal=research.goal(task)['revision']
+    goal=research.goal(task)
+    current_goal=goal['revision']
     for row in rows:
         if study_filter is not None and row['id']!=study_filter:continue
         try:
@@ -65,6 +70,9 @@ def evidence_view(research,task,listing,study_filter=None,*,inv=None,audit=None)
             if row['state']!='completed':
                 failures.append({'study_id':row['id'],'state':row['state'],'reason':'视觉阶段未完成；原文字研究仍可使用。','error_code':ctx.get('failure_code','unavailable')});continue
             receipt=ctx['receipt']
+            automatic=approval.authorization_source=='automatic_cached'
+            hard_focus={f'hard_{n}' for n,description in enumerate(json.loads(goal['hard_json']),1)
+                        if ' '.join(description.split())[:145] in pv.stored_approval(ctx).analysis_purpose} if automatic else set()
             frozen=json.loads(row['request_json'])['review_context']['visual_inputs']
             if frozen['task_id']!=task or frozen['study_id']!=row['id'] or frozen['goal_revision']!=row['goal_revision']:raise ValueError()
             if receipt.get('mode')=='mock' and not getattr(getattr(research,'visual_executor',None),'mock_transport',None):
@@ -77,7 +85,7 @@ def evidence_view(research,task,listing,study_filter=None,*,inv=None,audit=None)
                         pv.Observation.model_validate({k:item[k] for k in pv.Observation.model_fields})
                         if not any(i['media_id']==image['media_id'] and i['sha256']==image['sha256'] and i['listing_id']==listing and i['evidence_id']==image['evidence_id'] for i in frozen['images']):raise ValueError()
                         if item.get('origin')!='pixels' or item.get('independently_verified') is not False:raise ValueError()
-                        bundle=dict(item,task_id=task,goal_revision=row['goal_revision'],producer_study_id=row['id'],
+                        bundle=dict(item,task_id=task,goal_revision=row['goal_revision'],producer_study_id=row['id'],producer=approval.provider,
                             receipt=receipt,receipt_sha256=pv.sha(pv.encode(receipt)))
                         refs=pv.visual_refs({'task':{'id':task},'allowed_listing_ids':[listing],
                             'review_context':{'visual_evidence':{'version':1,'task_id':task,'goal_revision':row['goal_revision'],'observations':[bundle]}}})
@@ -96,7 +104,8 @@ def evidence_view(research,task,listing,study_filter=None,*,inv=None,audit=None)
                         observations[-1].update(freshness=freshness['state'],freshness_reasons=freshness['reasons'])
                         # Read-only semantics from the already validated observation, never new conclusions.
                         observations[-1].update(subject=item['subject'],affects_criteria=item['affects_criteria'],
-                            origin='pixels',source_type='image_observation',review_reason=item.get('review',{}).get('reason',''))
+                            origin='pixels',source_type='image_observation',review_reason=item.get('review',{}).get('reason',''),
+                            automatic=automatic,decision_relevant=bool(hard_focus.intersection(item['affects_criteria'])))
                         from shopping_agent.visual_reviews import effective
                         annotation=ctx.get('human_reviews',{}).get(item['id'])
                         final=effective(item,annotation)
@@ -123,9 +132,9 @@ class ApprovalDesk:
 
     def scope(self,research,settings,task,listing,body):
         from shopping_agent import visual_decisions as vd
-        config=settings.read();provider_for(config.provider)
+        config=settings.profiles.interactive()
         if not config.enabled:raise ValueError('视觉配置已禁用')
-        if config.model not in provider_for(config.provider).models:raise ValueError('模型没有视觉能力声明')
+        if config.provider != 'codex' and config.model not in provider_for(config.provider).models:raise ValueError('模型没有视觉能力声明')
         policy=research.policy(task)
         if policy['paused'] or policy['completed']:raise ValueError('项目研究已暂停或完成')
         if not body.purpose.strip() or len(set(body.media_ids))!=len(body.media_ids):raise ValueError('请选择不同图片并填写用途')
@@ -156,11 +165,15 @@ class ApprovalDesk:
             instructions=payload['instructions'],schema_sha256=pv.sha(encode(payload['text']['format'])),
             instructions_sha256=pv.sha(payload['instructions'].encode()))
         # Local estimate only: no pricing/account requests; image accounting is a snapshot assumption.
-        nonimage=dict(payload,input=[dict(role='user',content=[payload['input'][0]['content'][0]])])
-        allowance=max(32000,2*len(encode(nonimage)))
-        scope['cost_estimate']={'usd':round((allowance+1024*len(chosen))*.30/1e6+config.max_output_tokens*1.20/1e6,6),
-            'price_snapshot':'2026-10-25','text_token_allowance':allowance,'account_hard_cap':False,
-            'notice':'本地价格快照估算；非账户扣费上限，超时也可能计费。'}
+        if config.provider == 'codex':
+            scope['cost_estimate']={'usd':None,'price_snapshot':None,'account_hard_cap':False,
+                'notice':'用量由 Codex 账号计入，本地无法估算费用。'}
+        else:
+            nonimage=dict(payload,input=[dict(role='user',content=[payload['input'][0]['content'][0]])])
+            allowance=max(32000,2*len(encode(nonimage)))
+            scope['cost_estimate']={'usd':round((allowance+1024*len(chosen))*.30/1e6+config.max_output_tokens*1.20/1e6,6),
+                'price_snapshot':'2026-10-25','text_token_allowance':allowance,'account_hard_cap':False,
+                'notice':'本地价格快照估算；非账户扣费上限，超时也可能计费。'}
         return scope
 
     def preview(self,research,settings,task,listing,body):
@@ -194,7 +207,8 @@ class ApprovalDesk:
 
 def register_visual_routes(app):
     desk=ApprovalDesk();app.state.visual_approval_desk=desk
-    # Operator-controlled in-process seam only; no settings/env/API can enable it.
+    # Existing HTTPS transport remains operator-controlled. The CLI needs a
+    # separately verified, enabled source and the same individual action grant.
     app.state.visual_execution_enabled=False
     app.state.visual_execution_transport=None
     def research(request):return request.app.state.project_research
@@ -205,7 +219,7 @@ def register_visual_routes(app):
     @app.get('/api/projects/{task}/listings/{listing}/visual-evidence')
     def read(task:int,listing:int,request:Request,study:int|None=None):
         from shopping_agent import visual_decisions as vd
-        settings=request.app.state.vision_settings.read()
+        settings=request.app.state.vision_settings.profiles.interactive()
         inv=vd.inventory(research(request),task,listing)
         audit=vd.catalog(research(request),task,listing,settings,inv=inv)
         result=evidence_view(research(request),task,listing,study,inv=inv,audit=audit)
@@ -213,13 +227,13 @@ def register_visual_routes(app):
         enabled=settings.enabled;policy=research(request).policy(task)
         result.update(configuration_enabled=enabled,approval_allowed=bool(enabled and not policy['paused'] and not policy['completed'] and result['images']),
             approval_blocked_reason='视觉配置已禁用' if not enabled else '项目研究已暂停或完成' if policy['paused'] or policy['completed'] else '缺少有效本地图片' if not result['images'] else '')
-        result['execution_enabled']=request.app.state.visual_execution_enabled is True
+        result['execution_enabled']=execution_allowed(request.app,settings)
         return result
 
     @app.get('/api/projects/{task}/listings/{listing}/visual-decision')
     def decision(task:int,listing:int,request:Request):
         from shopping_agent.visual_decisions import plan
-        return plan(research(request),task,listing,request.app.state.vision_settings.read())
+        return plan(research(request),task,listing,request.app.state.vision_settings.profiles.interactive())
 
     @app.get('/api/projects/{task}/visual-studies/{study}')
     def read_study(task:int,study:int,request:Request):
@@ -247,11 +261,11 @@ def register_visual_routes(app):
         local_action(request)
         return desk.confirm(research(request),request.app.state.vision_settings,task,listing,body)
 
-    from shopping_agent.visual_execution import ExecuteInput, execute
+    from shopping_agent.visual_execution import ExecuteInput, execute, execution_allowed
     @app.post('/api/projects/{task}/listings/{listing}/visual-analysis/execute')
     def run_visual(task:int,listing:int,body:ExecuteInput,request:Request):
         local_action(request)
-        if request.app.state.visual_execution_enabled is not True:
+        if not execution_allowed(request.app,request.app.state.vision_settings.profiles.interactive()):
             raise HTTPException(403,'真实视觉执行开关关闭；范围确认不等于执行授权')
         return execute(request.app,desk,task,listing,body)
 

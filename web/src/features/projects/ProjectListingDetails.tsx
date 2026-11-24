@@ -94,6 +94,7 @@ export function ProjectListingDetails({ evidence, project, busy, action, error, 
   const sellerName = evidenceText(evidence.seller_name);
   const credit = evidenceText(seller.seller_credit_level);
   const age = seller.seller_registered_days;
+  const hasSellerAge = age !== null && age !== undefined && Number.isFinite(age) && age >= 0;
   const region = evidenceText(evidence.location);
   const priceText = evidenceText(evidence.price_text);
   const savedPrice = quote ? (quote.valid && quote.amount ? Number(quote.amount) : null) : evidence.price_value;
@@ -133,11 +134,14 @@ export function ProjectListingDetails({ evidence, project, busy, action, error, 
           <ListingFavoriteButton projectId={projectId} listingId={listingId} saved={project.favorites.includes(listingId)} busy={busy} action={action} iconOnly />
         </div>
         <strong className="sp-listing-price">{priceLabel}</strong>
-        <p className="sp-listing-meta">{t("商品 #{0}", [listingId])}{sellerName && <> · {t("卖家：{0}", [sellerLink ? "" : sellerName])}{sellerLink && <a href={sellerLink} target="_blank" rel="noreferrer">{sellerName}<ExternalLink size={13} aria-hidden="true"/></a>}</>}</p>
-        {(credit || age !== null && age !== undefined || region) && <ul className="sp-listing-tags">
+        <p className="sp-listing-meta">
+          {t("商品 #{0}", [listingId])}
+          {sellerName && <> · {t("卖家：{0}", [sellerLink ? "" : sellerName])}{sellerLink && <a href={sellerLink} target="_blank" rel="noreferrer">{sellerName}<ExternalLink size={13} aria-hidden="true"/></a>}</>}
+          {region && <> · {region}</>}
+        </p>
+        {(credit || hasSellerAge) && <ul className="sp-listing-tags">
           {credit && <li title={t("平台信用展示")}>{uiText(credit)}</li>}
-          {age !== null && age !== undefined && Number.isFinite(age) && age >= 0 && <li title={t("平台注册天数")}>{t("注册约 {0} 天", [age])}</li>}
-          {region && <li>{region}</li>}
+          {hasSellerAge && <li title={t("平台注册天数")}>{t("注册约 {0} 天", [age])}</li>}
         </ul>}
       </div>
     </div>

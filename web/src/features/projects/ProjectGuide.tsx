@@ -1,5 +1,6 @@
 import { uiText, t, useLocale } from '../../i18n';
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { CircleHelp, X } from "lucide-react";
 import { type MonitorPage } from "../../api/monitorClient";
 import type { ProjectOverview } from "../../api/projectClient";
 import { readProgress, saveProgress } from "../settings/systemState";
@@ -25,17 +26,80 @@ export function projectGuide(data: ProjectOverview, monitors?: MonitorPage, need
   return {kind:"monitor_idle",step:1,title:"监控尚未继续采集",description:"现有监控已暂停或停止。可以查看原因并按原流程决定是否恢复，也可以继续浏览已保存的商品。",action:"查看监控计划",view:"monitors"};
 }
 
-export function ProjectGuide({data,go}:{data:ProjectOverview;go:(view:string)=>void}) {
+export function ProjectGuide({ data, go }: { data: ProjectOverview; go: (view: string) => void }) {
   useLocale();
-  const key=`secondpick:project-guide:${data.project.id}`;
-  const initialOpen=()=>readProgress(key)==='open'||!data.total&&!data.report&&readProgress(key)!=='dismissed';
-  const [preference,setPreference]=useState<{project:number;open:boolean}>(()=>({project:data.project.id,open:initialOpen()}));
-  const open=preference.project===data.project.id ? preference.open : initialOpen();
-  useEffect(()=>{if(open&&readProgress(key)===null)saveProgress(key,'open')},[open,key]);
-  function toggle(value:boolean){setPreference({project:data.project.id,open:value});saveProgress(key,value?'open':'dismissed')}
-  if(!open)return <div className="sp-guide-entry"><button onClick={()=>toggle(true)} aria-expanded={false}>{t("项目使用指南")}</button></div>;
-  return <aside className="sp-project-guide sp-project-journey" aria-label={t("项目使用指南")}>
-    <div className="sp-between"><strong>{t("五个页面分别做什么？")}</strong><button onClick={()=>toggle(false)}>{t("关闭指南")}</button></div>
-    <section className="sp-guide-pages"><nav aria-label={t("了解项目页面")}>{views.map(([view,title,Icon])=><button key={view} onClick={()=>go(view)}><Icon size={15}/><span><b>{uiText(title)}</b><small>{pageDescriptions[view]}</small></span></button>)}</nav></section>
+  const key = `secondpick:project-guide:${data.project.id}`;
+  const [surface, setSurface] = useState<"intro" | "popover" | null>(() => {
+    const progress = readProgress(key);
+    return !data.report && (progress === "intro" || (!data.total && progress !== "dismissed")) ? "intro" : null;
+  });
+  const inline = surface === "intro" && !data.report;
+  const popover = surface === "popover";
+  const panelId = useId();
+  const anchor = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (inline) saveProgress(key, "intro");
+  }, [inline, key]);
+  useEffect(() => {
+    if (!popover) return;
+    function dismissOutside(event: PointerEvent) {
+      if (event.target instanceof Node && !anchor.current?.contains(event.target)) setSurface(null);
+    }
+    function dismissOnEscape(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      setSurface(null);
+      trigger.current?.focus();
+    }
+    document.addEventListener("pointerdown", dismissOutside);
+    document.addEventListener("keydown", dismissOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", dismissOutside);
+      document.removeEventListener("keydown", dismissOnEscape);
+    };
+  }, [popover]);
+
+  function close(restoreFocus = false) {
+    if (inline) saveProgress(key, "dismissed");
+    setSurface(null);
+    if (restoreFocus) trigger.current?.focus();
+  }
+
+  const panel = <aside id={panelId} className={inline ? "sp-project-journey" : "sp-guide-popover"} aria-label={t("项目指南")}>
+    <div className="sp-guide-panel-heading">
+      <strong>{t("五个页面分别做什么？")}</strong>
+      <button className="sp-guide-close" type="button" aria-label={t("关闭指南")} onClick={() => close(true)}>
+        <X size={16} aria-hidden="true" />
+      </button>
+    </div>
+    <div className="sp-guide-pages">
+      <nav aria-label={t("了解项目页面")}>
+        {views.map(([view, title, Icon]) => (
+          <button key={view} type="button" onClick={() => {
+            if (popover) close(view === "overview");
+            if (view !== "overview") go(view);
+          }}>
+            <Icon size={15} aria-hidden="true" />
+            <span><b>{uiText(title)}</b><small>{pageDescriptions[view]}</small></span>
+          </button>
+        ))}
+      </nav>
+    </div>
   </aside>;
+
+  return <>
+    <div className="sp-guide-anchor" ref={anchor} onBlur={event => {
+      if (popover && event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) close();
+    }}>
+      <button ref={trigger} className="sp-guide-trigger" type="button"
+        aria-expanded={inline || popover} aria-controls={inline || popover ? panelId : undefined}
+        onClick={() => inline || popover ? close() : setSurface("popover")}>
+        <CircleHelp size={15} aria-hidden="true" />{t("项目指南")}
+      </button>
+      {popover ? panel : null}
+    </div>
+    {inline ? panel : null}
+  </>;
 }

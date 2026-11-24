@@ -298,13 +298,14 @@ class CollectionSafety:
     admitted are in flight; every route arriving after latch is aborted. This is
     also the final barrier when upstream catches an exception or a queue wakes.
     """
-    def __init__(self, on_stop=None, *, on_pending=None, observation_seconds=OBSERVATION_SECONDS):
+    def __init__(self, on_stop=None, *, on_pending=None, on_suspected=None, observation_seconds=OBSERVATION_SECONDS):
         self.verification_state = "NORMAL"
         self.error_code = None
         self.event = None
         self.owner = None
         self.on_stop = on_stop
         self.on_pending = on_pending
+        self.on_suspected = on_suspected
         self.observation_seconds = observation_seconds
         self.observation = None
         self.trigger_page = None
@@ -338,6 +339,8 @@ class CollectionSafety:
         self.observation_started = asyncio.get_running_loop().time()
         self.admission_closed_at = datetime.now(timezone.utc).isoformat()
         self.observation = asyncio.create_task(self.observe_suspect(page, metadata))
+        if self.on_suspected:
+            self._observe(self.on_suspected(page))
         try:
             if self.on_pending:
                 self.on_pending()

@@ -85,7 +85,7 @@ test("failed latest attempt keeps cumulative data clearly visible", async ({ pag
   await expect(card.getByLabel("累计保留的数据")).toContainText("本监控累计商品记录169");
   await expect(card.getByLabel("累计保留的数据")).toContainText("当前任务去重候选（含其他来源）158");
   await expect(card.getByLabel("最近一轮同步记录")).toContainText("商品记录0搜索卡片—报价观察—");
-  await expect(card.getByText(/已尝试 3 \/ 24 轮 · 剩余 21 轮/)).toBeVisible();
+  await expect(card).toContainText("已尝试 3 / 24 轮 · 剩余 21 轮");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await card.screenshot({ path: info.outputPath("monitor-cumulative-retained.png") });
 });

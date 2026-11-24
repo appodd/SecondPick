@@ -99,16 +99,17 @@ export function useSystemState() {
   const fieldObserved = (setup.data as ObservedSetup | undefined)?._fieldObserved;
   const observedAt = { environment: fieldObserved?.environment ?? setup.dataUpdatedAt, codex: fieldObserved?.codex ?? setup.dataUpdatedAt,
     engine: engine.data?.result ? Date.parse(engine.data.result.checked_at) : engine.dataUpdatedAt };
-  function observed(state: ServiceState, at: number, pending: boolean): ServiceState {
+  function observed(state: ServiceState, at: number, pending: boolean, failed = false): ServiceState {
     if (pending) return { label: "正在读取或检测", tone: "unknown", kind: "running", detail: "正在等待已有后端状态接口返回结果。" };
+    if (failed) return { label: "状态暂不可确认", tone: "unknown", detail: "状态读取失败，上次结果无法确认当前就绪情况。" };
     if ((at && now - at > 300_000) || (!Number.isFinite(at) && state.tone === "good")) return { label: "状态暂不可确认", tone: "unknown", detail: `上次结果：${state.label}。检查时间缺失或超过五分钟未更新，请明确重新检查；不自动验证平台。` };
     return state;
   }
   const pending = (kind: string) => action.isPending && action.variables === kind;
-  states.environment = observed(states.environment, observedAt.environment, setup.isFetching || pending("environment"));
-  states.codex = observed(states.codex, observedAt.codex, setup.isFetching || pending("codex"));
-  states.xianyu = observed(states.xianyu, browser.dataUpdatedAt, browser.isLoading);
-  states.collection = observed(states.collection, observedAt.engine, engine.isLoading || pending("engine"));
+  states.environment = observed(states.environment, observedAt.environment, setup.isFetching || pending("environment"), setup.isError);
+  states.codex = observed(states.codex, observedAt.codex, setup.isFetching || pending("codex"), setup.isError);
+  states.xianyu = observed(states.xianyu, browser.dataUpdatedAt, browser.isLoading, browser.isError);
+  states.collection = observed(states.collection, observedAt.engine, engine.isLoading || pending("engine"), engine.isError);
   const healthState = observed({ label: health.isError ? "后端连接失败" : health.data ? "后端已连接" : "状态未知",
     tone: health.isError ? "warn" : health.data ? "good" : "unknown", detail: "仅表示本地 HTTP 服务响应，不代表采集或 AI 正在执行。" }, health.isError ? health.errorUpdatedAt : health.dataUpdatedAt, health.isFetching);
   return { setup, settings, health, healthState, browser, engine, states, action, observe: observed, observedAt };

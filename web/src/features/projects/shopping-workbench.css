@@ -59,13 +59,11 @@
 .ux2-products .sp-card-image:has(.is-empty) .sp-photo-fallback small { font-size:11px; }
 .ux2-products .sp-card-image .sp-product-photo.large { aspect-ratio:4/3; }
 .ux2-shortlist { display:grid; gap:20px; padding-bottom:22px; }
-.ux2-list-context { padding:24px 26px; display:flex; gap:28px; justify-content:space-between; border:1px solid var(--sp-card-border); border-radius:var(--sp-card-radius); background:var(--sp-card-background); }
-.ux2-list-context h2 { font-size:21px; margin:5px 0 12px; color:#263d60; }
-.ux2-list-context .sp-eyebrow { font-size:11px; color:#7585a2; margin:0; }
-.ux2-list-context p { font-size:12px; color:#6f819d; margin:6px 0 0; line-height:1.85; }
-.ux2-list-context.is-stale { border-color:#e9dfc8; background:linear-gradient(110deg,#fff,#fff9ed); }
-.ux2-context-note { flex:0 1 340px; align-self:center; }
-.ux2-context-note p[role=status] { color:#926d30; }
+.ux2-shortlist-header { display:grid; gap:8px; }
+.ux2-report-source { display:flex; align-items:center; flex-wrap:wrap; gap:4px 12px; color:var(--sp-muted); font-size:12px; }
+.ux2-report-notice { margin:0; color:#805713; font-size:12px; }
+.sp-shell .ux2-report-source button,.sp-shell .ux2-empty-actions button { border:0; background:transparent; color:var(--sp-blue); padding:4px 0; min-height:28px; font-size:inherit; }
+.sp-shell .ux2-report-source button:hover,.sp-shell .ux2-empty-actions button:hover { text-decoration:underline; }
 .ux2-collection-tabs { display:flex; gap:6px; flex-wrap:wrap; }
 .sp-shell .ux2-collection-tabs button { border:1px solid transparent; background:transparent; font-size:12px; }
 .sp-shell .ux2-collection-tabs button[aria-pressed=true] { background:white; border-color:#dfe6f5; color:#3658d4; font-weight:650; }
@@ -106,9 +104,10 @@
 .sp-shell .ux2-card-footer button:first-child { border-color:#e0e7fb; color:#4d6dba; margin-right:auto; }
 .ux2-decision-card > .sp-copy-help { margin:14px 0 0; padding-top:10px; border-top:1px solid #edf0f6; font-size:11px; }
 .sp-shell .ux2-warning { font-size:12px; line-height:1.8; padding:10px; background:#fff7e9; color:#966d34; border-radius:8px; }
-.ux2-shortlist-empty { text-align:center; color:#8d9db4; padding:48px 20px!important; margin:0!important; }
-.ux2-shortlist-empty h2 { margin:15px 0!important; }
-.ux2-shortlist-empty p { font-size:13px; }
+.ux2-shortlist .ux2-shortlist-empty { text-align:center; color:var(--sp-muted); padding:28px 20px; margin:0; }
+.ux2-shortlist-empty > svg { color:#8d9db4; }
+.ux2-shortlist-empty h2 { margin:12px 0 8px; font-size:16px; }
+.ux2-empty-actions { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:4px 16px; font-size:13px; }
 .ux2-comparison { min-width:0; background:var(--sp-card-background); border:1px solid var(--sp-card-border); border-radius:var(--sp-card-radius); padding:24px; scroll-margin-top:80px; }
 .ux2-comparison h2 { margin:4px 0 14px; }
 .ux2-comparison .sp-eyebrow { font-size:11px; color:#8a98ad; margin:0; }
@@ -150,8 +149,8 @@
 .ux2-evidence-columns > section:has(li[data-tone=negative]) > h3 { color:var(--sp-status-attention); }
 .sp-shell .ux2-warning[data-tone=negative] { color:var(--sp-status-attention); background:var(--sp-status-attention-bg); }
 .sp-shell .ux2-warning[data-tone=caution] { color:var(--sp-status-caution); background:var(--sp-status-caution-bg); }
-@media(max-width:1100px) { .ux2-list-context { gap:18px; padding:20px; }.ux2-context-note { flex-basis:280px; }.ux2-decision-card { padding:18px; }.ux2-evidence-columns { grid-template-columns:1fr; gap:6px; }.ux2-candidate-title .sp-product-photo { width:52px; height:52px; }.ux2-candidate-price b { font-size:16px; } }
-@media(max-width:800px) { .ux2-decision-cards { grid-template-columns:1fr; }.ux2-list-context { flex-direction:column; gap:10px; }.ux2-context-note { flex-basis:auto; align-self:stretch; }.ux2-evidence-columns { grid-template-columns:1fr 1fr; gap:16px; } }
+@media(max-width:1100px) { .ux2-decision-card { padding:18px; }.ux2-evidence-columns { grid-template-columns:1fr; gap:6px; }.ux2-candidate-title .sp-product-photo { width:52px; height:52px; }.ux2-candidate-price b { font-size:16px; } }
+@media(max-width:800px) { .ux2-decision-cards { grid-template-columns:1fr; }.ux2-evidence-columns { grid-template-columns:1fr 1fr; gap:16px; } }
 @media(max-width:600px) {
   .sp-main:has(.ux2-products) .sp-heading .sp-new-monitor-action,.sp-main:has(.ux2-shortlist) .sp-heading .sp-new-monitor-action { display:none; }
   .ux2-products .sp-toolbar > button.ux2-filter-agent { display:none; }
@@ -161,7 +160,6 @@
   .is-market-view.is-filter-open .ux2-filter-controls { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; flex:1 1 100%; order:5; padding:8px 0 0; }
   .ux2-filter-controls select { width:100%; max-width:none; min-width:0; font-size:11px; }
   .sp-shell p.ux2-table-hint { display:block; font-size:10px; color:#8a9ab1; margin:8px 0; }
-  .ux2-list-context h2 { font-size:19px; }.ux2-list-context { padding:18px; }
   .ux2-evidence-columns { grid-template-columns:1fr; gap:8px; }
   .ux2-decision-card { padding:17px; }.ux2-card-top { gap:6px; }
   .ux2-candidate-title strong { font-size:13px; }.ux2-candidate-price b { font-size:15px; }

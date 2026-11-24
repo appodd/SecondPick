@@ -1,4 +1,4 @@
-import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
+import {cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {MemoryRouter,Route,Routes,useLocation} from 'react-router-dom';
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
@@ -25,9 +25,50 @@ describe('first use readiness and creation handoff',()=>{
  it('review completion returns to the original settings page without creating a project',async()=>{mount('/onboarding?mode=review&step=3&returnTo=%2Fsettings%3Fsection%3Ddiagnostics');fireEvent.click(screen.getByRole('button',{name:'完成基础配置并开始使用'}));await waitFor(()=>expect(screen.getByTestId('location')).toHaveTextContent('/settings?section=diagnostics'));expect(system.action.mutateAsync).toHaveBeenCalledTimes(1)});
  it('existing projects return to the original workspace after completion',async()=>{vi.mocked(fetch).mockImplementation(async(url)=>new Response(JSON.stringify(String(url).includes('/api/vision/')?{enabled:false,profiles:[],current_id:null}:{items:[{id:1}],total:1}),{status:200}));mount('/onboarding?step=3&returnTo=%2Fprojects%2F1%3Fview%3Doverview');const button=screen.getByRole('button',{name:'完成基础配置并开始使用'});await waitFor(()=>expect(button).toBeEnabled());fireEvent.click(button);await waitFor(()=>expect(screen.getByTestId('location')).toHaveTextContent('/projects/1?view=overview'));expect(screen.getByTestId('location')).not.toHaveTextContent('create=1')});
  it('project lookup failure cannot send a user into first-project creation',async()=>{vi.mocked(fetch).mockImplementation(async(url)=>{if(!String(url).includes('/api/vision/'))throw new Error('offline');return new Response(JSON.stringify({profiles:[],current_id:null,enabled:false}),{status:200})});mount();await screen.findByText('无法确认已有项目，请重新读取后完成配置。');expect(screen.getByRole('button',{name:'完成基础配置并开始使用'})).toBeDisabled();expect(system.action.mutateAsync).not.toHaveBeenCalled()});
- it('settings has one service list and navigation follows preparation order',async()=>{mount('/settings?section=overview');await screen.findByText('尚未选择当前模型 · 可稍后配置');expect(document.querySelector('.ss-cards')).toBeNull();expect(document.querySelectorAll('.ss-service-row')).toHaveLength(4);expect(Array.from(document.querySelectorAll('.ss-nav>button')).map(b=>b.textContent)).toEqual(['设置概览','基础与采集环境','闲鱼账户','AI 研究驱动','视觉模型']);expect(screen.getByRole('button',{name:'管理基础与采集环境'})).toBeVisible();expect(screen.getByRole('button',{name:'管理闲鱼账户'})).toBeVisible();expect(screen.getByRole('button',{name:'管理 AI 研究驱动'})).toBeVisible();expect(screen.getByRole('button',{name:'管理视觉模型'})).toBeVisible()});
- it.each([[false,'verified',true,'视觉研究已关闭','连接已验证'],[true,'verified',true,'视觉研究已启用','连接已验证'],[false,'failed',true,'视觉研究已关闭','验证失败'],[true,'verified',false,'启用状态需核对','连接已验证']] as const)('settings separates feature and verification states: enabled=%s verification=%s key=%s',async(enabled,state,key_configured,featureLabel,connectionLabel)=>{vi.mocked(fetch).mockImplementation(async()=>new Response(JSON.stringify({enabled,current_id:'model-1',profiles:[{id:'model-1',provider:'deepseek',model:'vision-example',key_configured,capability_declared:true,verification:{state}}]}),{status:200}));mount('/settings?section=overview');await screen.findByText('DeepSeek / vision-example');expect(screen.getByText(featureLabel)).toBeVisible();expect(screen.getByText(connectionLabel)).toBeVisible();const count=vi.mocked(fetch).mock.calls.length;fireEvent.click(screen.getByRole('button',{name:'刷新状态'}));await waitFor(()=>expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(count));expect(system.action.mutate).toHaveBeenCalledWith('refresh');expect(vi.mocked(fetch).mock.calls.every(c=>!c[1]?.method)).toBe(true)});
- it('failed vision metadata is shown as uncertainty without claiming disabled',async()=>{vi.mocked(fetch).mockRejectedValue(new Error('unavailable'));mount('/settings?section=overview');await screen.findByText('状态暂不可确认');expect(screen.queryByText('视觉研究已关闭')).toBeNull();expect(screen.getByRole('button',{name:'管理视觉模型'})).toBeEnabled()});
+ it('opens the foundation controls from the former overview and shares a compact status', () => {
+   mount('/settings?section=overview');
+   const nav = within(screen.getByRole('navigation', { name: '系统配置' }));
+   expect(nav.getAllByRole('button').map(button => button.textContent)).toEqual(['基础与采集环境', '闲鱼账户', 'AI 研究驱动', '视觉模型']);
+   expect(nav.getByRole('button', { name: '基础与采集环境' })).toHaveAttribute('aria-current', 'page');
+   expect(screen.getByRole('heading', { name: '应用基础检查' })).toBeVisible();
+   const status = screen.getByRole('region', { name: '系统状态' });
+   expect(within(status).getByRole('link', { name: '基础与采集环境 检查通过' })).toHaveAttribute('aria-current', 'page');
+   fireEvent.click(nav.getByRole('button', { name: '闲鱼账户' }));
+   expect(screen.getByRole('region', { name: '系统状态' })).toBe(status);
+   expect(screen.getByRole('heading', { name: '闲鱼账户' })).toBeVisible();
+ });
+ it('groups reading failures and shows the reason only in the affected section', () => {
+   Object.assign(system.setup, { isError: true, error: new Error('offline setup') });
+   Object.assign(system.engine, { isError: true, error: new Error('offline engine') });
+   mount('/settings?section=vision&returnTo=%2Fprojects%2F7%3Fview%3Dresearch');
+   const status = within(screen.getByRole('region', { name: '系统状态' }));
+   expect(status.getByRole('link', { name: 'AI 研究驱动 状态暂不可确认' })).toBeVisible();
+   expect(screen.queryByText(/offline /)).toBeNull();
+   fireEvent.click(status.getByRole('link', { name: '基础与采集环境 状态暂不可确认' }));
+   expect(screen.getByTestId('location')).toHaveTextContent('returnTo=%2Fprojects%2F7%3Fview%3Dresearch');
+   expect(screen.getAllByText('此分区有状态未读到')).toHaveLength(1);
+   expect(screen.getByText(/offline engine/)).toBeVisible();
+   expect(screen.getAllByRole('button', { name: '刷新状态' })).toHaveLength(1);
+ });
+ it('refreshes visual settings using their read endpoint only', async () => {
+   mount('/settings?section=vision');
+   await screen.findByRole('switch', { name: '启用视觉研究' });
+   const before = vi.mocked(fetch).mock.calls.length;
+   fireEvent.click(screen.getByRole('button', { name: '刷新状态' }));
+   await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(before));
+   expect(system.action.mutate).toHaveBeenCalledWith('refresh');
+   expect(vi.mocked(fetch).mock.calls.every(call => !call[1]?.method)).toBe(true);
+ });
+ it('links to confirmed login problems without promoting optional AI setup to a warning', () => {
+   system.settings.data!.setup_mode = 'basic';
+   system.states.xianyu = { tone: 'warn', label: '需要重新登录', detail: '' };
+   system.states.codex = { tone: 'warn', label: '授权未通过', detail: '' };
+   mount('/settings');
+   const status = within(screen.getByRole('region', { name: '系统状态' }));
+   expect(status.getByRole('link', { name: 'AI 研究驱动 未授权' }).querySelector('[data-kind="inactive"]')).toBeVisible();
+   fireEvent.click(status.getByRole('link', { name: '闲鱼账户 需要重新登录' }));
+   expect(screen.getByRole('heading', { name: '闲鱼账户' })).toBeVisible();
+ });
  it('first step contains both shared checks and uses original action handlers',()=>{mount('/onboarding?step=0');expect(screen.getByRole('button',{name:/基础与采集环境/})).toBeVisible();expect(screen.getByRole('heading',{name:'应用基础检查'})).toBeVisible();expect(screen.getByRole('heading',{name:'采集引擎'})).toBeVisible();expect(system.action.mutate).not.toHaveBeenCalled();fireEvent.click(screen.getByRole('button',{name:'检查应用基础环境'}));fireEvent.click(screen.getByRole('button',{name:'检查采集引擎环境'}));expect(vi.mocked(system.action.mutate).mock.calls.map(c=>c[0])).toEqual(['environment','engine'])});
  it('readiness engine link returns to exact preparation step inside wizard',async()=>{system.states.collection={tone:'unknown',label:'引擎未检查',detail:''};mount();fireEvent.click(screen.getByRole('button',{name:'前往基础与采集环境 →'}));await screen.findByRole('heading',{name:'准备基础与采集环境'});expect(screen.getByTestId('location')).toHaveTextContent('step=0');expect(system.action.mutateAsync).not.toHaveBeenCalled()});
  it('application checks cannot be substituted by a healthy engine and login',()=>{system.states.environment={tone:'warn',label:'基础检查失败',detail:''};mount();expect(screen.getByRole('button',{name:'完成基础配置并开始使用'})).toBeDisabled();expect(preparationsReady(system)).toBe(false)});
@@ -35,7 +76,14 @@ describe('first use readiness and creation handoff',()=>{
  it('legacy final step cannot bypass missing AI preparation',async()=>{system.states.codex={tone:'warn',label:'未检测到 CLI',detail:''};mount('/onboarding?step=4&capability=ai');await waitFor(()=>expect(screen.getByTestId('location')).toHaveTextContent('step=3'));expect(screen.getByRole('heading',{name:'确认当前可用能力'})).toBeVisible();expect(screen.getByRole('button',{name:'完成 AI 增强配置并开始使用'})).toBeDisabled();expect(system.action.mutateAsync).not.toHaveBeenCalled()});
  it('readiness follows configuration steps and keeps independent foundation checks',()=>{mount();expect(screen.getAllByRole('heading',{level:3}).map(h=>h.textContent)).toEqual(['基础与采集环境','闲鱼连接','AI 研究（可选）','视觉模型 可选增强']);expect(screen.getAllByRole('term').map(t=>t.textContent)).toEqual(['应用基础检查','采集引擎']);expect(screen.queryByRole('button',{name:'准备基础与采集环境'})).toBeNull()});
  it.each([['前往验证 →',1,'连接闲鱼账户'],['切换 AI 增强并配置 →',2,'检查 AI 研究驱动']] as const)('readiness action %s returns to the existing configuration step',async(name,step,title)=>{system.states.xianyu={tone:'unknown',label:'尚未验证',detail:''};system.states.codex={tone:'warn',label:'未检测到 CLI',detail:''};mount();fireEvent.click(screen.getByRole('button',{name}));await screen.findByRole('heading',{name:title});expect(screen.getByTestId('location')).toHaveTextContent(`step=${step}`);expect(system.action.mutate).not.toHaveBeenCalled();expect(system.action.mutateAsync).not.toHaveBeenCalled()});
- it('settings uses the same preparation panels and includes engine in overview readiness',()=>{system.states.collection={tone:'unknown',label:'引擎未检查',detail:''};mount('/settings?section=overview');expect(screen.getByText('采集引擎',{exact:true})).toBeVisible();expect(screen.getByText('部分核心能力尚未确认就绪')).toBeVisible();fireEvent.click(screen.getByRole('button',{name:'基础与采集环境'}));expect(screen.getByRole('heading',{name:'应用基础检查'})).toBeVisible();expect(screen.getByRole('heading',{name:'采集引擎'})).toBeVisible();expect(screen.getByRole('button',{name:'检查采集引擎环境'})).toBeVisible()});
+ it('keeps the engine check and the first-time guide in settings', () => {
+   system.states.collection = { tone: 'unknown', label: '引擎未检查', detail: '' };
+   mount('/settings');
+   expect(screen.getByRole('heading', { name: '采集引擎' })).toBeVisible();
+   expect(screen.getByRole('button', { name: '检查采集引擎环境' })).toBeVisible();
+   expect(screen.getByRole('link', { name: '继续首次配置 →' })).toHaveAttribute('href', expect.stringContaining('mode=resume'));
+   expect(within(screen.getByRole('region', { name: '系统状态' })).getByRole('link', { name: '基础与采集环境 引擎未检查' })).toBeVisible();
+ });
  it('ready dependencies do not require optional vision',async()=>{mount();await screen.findByText('尚未配置',{exact:true});expect(screen.getByText('可选增强')).toBeVisible();expect(screen.getByRole('button',{name:'完成基础配置并开始使用'})).toBeEnabled();expect(screen.queryByRole('button',{name:'创建第一个选购项目'})).toBeNull();expect(preparationsReady(system)).toBe(true)});
  it('missing collection prevents completion and first project handoff',()=>{system.states.codex={tone:'warn',label:'未检测到 CLI',detail:'请配置'};system.states.xianyu={tone:'unknown',label:'尚未验证',detail:'需要验证'};mount();expect(screen.getByText('尚未验证')).toBeVisible();expect(screen.queryByRole('button',{name:'创建第一个选购项目'})).toBeNull();expect(screen.getByRole('button',{name:'完成基础配置并开始使用'})).toBeDisabled();expect(system.action.mutateAsync).not.toHaveBeenCalled();expect(preparationsReady(system)).toBe(false)});
  it('completion saves once and opens existing project creation directly',async()=>{mount();const complete=screen.getByRole('button',{name:'完成基础配置并开始使用'});await waitFor(()=>expect(complete).toBeEnabled());fireEvent.click(complete);await waitFor(()=>expect(screen.getByTestId('location')).toHaveTextContent('/?create=1'));expect(system.action.mutateAsync).toHaveBeenCalledTimes(1);expect(system.action.mutateAsync).toHaveBeenCalledWith({kind:'complete',setupMode:'basic'});expect(vi.mocked(fetch).mock.calls.every(c=>!c[1]?.method)).toBe(true)});

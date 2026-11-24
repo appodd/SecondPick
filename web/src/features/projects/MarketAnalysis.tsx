@@ -8,48 +8,16 @@ import { SnapshotNotice } from "../../components/status/ExecutionStatus";
 import { Panel, date } from "./projectUi";
 import "./market-analysis.css";
 import { useEntryHref } from "./contextNavigation";
-import { MarketReferenceSummary } from "../market/MarketReferenceSummary";
+import { ComparableMarket } from "./ComparableMarket";
 
 function MarketHeading() {
   useLocale();
   return <h2 className="sp-market-heading">{t("市场行情参考")}<span className="sp-market-beta" title={t("行情分析仍在完善中，统计结果仅供选购参考。")}>{t("测试版")}</span></h2>;
 }
 
-export function MarketAnalysis({ data, rows, select }: { data: ProjectOverview; rows: ProjectCard[]; select: (id: number) => void }) {
+export function MarketAnalysis({ data, rows, select }: { data: ProjectOverview; rows: ProjectCard[]; select: (id: number, sequence?: number[]) => void }) {
   useLocale();
-  return data.market ? <ComparableMarket data={data} select={select} /> : <LegacyMarketAnalysis data={data} rows={rows} select={select} />;
-}
-
-function ComparableMarket({ data, select }: { data: ProjectOverview; select: (id: number) => void }) {
-  useLocale();
-  const [params,setParams]=useSearchParams();
-  const [bin,setBin]=useState<{scope:string;ids:number[]} | null>(null);
-  const market=data.market!, reference=market.references[params.get('marketFor') ?? ''];
-  const preferred=market.groups[0];
-  const group=market.groups.find(g=>g.key===params.get('market_group')) ?? preferred;
-  const layer=params.get('market_layer') ?? (reference?.strict.count ? 'strict' : 'broad');
-  const ids=reference ? (layer==='strict'?reference.strict:reference.broad).member_ids : group?.member_ids ?? [];
-  const items=ids.flatMap(id=>{const card=data.cards.find(c=>c.listing_id===id);return card&&card.price_value!==null?[{card,specs:{},ambiguous:[]}] : [];});
-  const distribution=histogram(items,items), summary=reference ? (layer==='strict'?reference.strict:reference.broad).summary : group?.summary ?? priceSummary(items);
-  const key=JSON.stringify([reference?.target_id,layer,group?.key,ids]);
-  const shown=bin?.scope===key?items.filter(i=>bin.ids.includes(i.card.listing_id)):items;
-  const change=(name:string,value:string)=>{const next=new URLSearchParams(params);next.set(name,value);setParams(next,{replace:true});};
-  return <div className="sp-market-analysis"><Panel>
-    <MarketHeading /><p className="sp-muted">{t("本项目去重商品的保存挂牌，不是成交价。基线按全项目可比条件计算，不随商品搜索或研究状态筛选变化。")}</p>
-    {market.comparison_version === 2 ? <p className="sp-muted">{t("统一口径：明确商品身份与保存属性分层；专用解析仅补充字段，不按品牌合并型号。")}</p> : null}
-    {market.comparison_version !== 2 ? <p className="sp-muted">{t("当前为旧版保存行情口径，不表示已经按新版通用属性重新比较。")}</p> : null}
-    {!reference && params.has('market_group') && !market.groups.some(g=>g.key===params.get('market_group')) ? <p role="status">{t("先前的分组已变化或不可用，当前显示默认分组，请核对比较条件。")}</p> : null}
-    {reference ? <><MarketReferenceSummary reference={reference} select={select} /><label>{t("比较层级")}{" "}<select aria-label={t("行情比较层级")} value={layer} onChange={e=>change('market_layer',e.target.value)}><option value="broad">{t("宽泛可比层")}</option><option value="strict">{t("更严格条件对照")}</option></select></label></>
-      : <label>{t("可比商品分组")}{" "}<select aria-label={t("可比商品分组")} value={group?.key ?? ''} onChange={e=>change('market_group',e.target.value)}>{market.groups.map(g=><option key={g.key} value={g.key}>{uiText(g.label)} · {g.member_ids.length} {" "}{t("件")}</option>)}</select></label>}
-    {!reference && group?.scope_note ? <p className="sp-muted">{t(group.scope_note)}</p> : null}
-    {!items.length ? <p role="status">{t(reference?.unavailable_reason ?? market.unavailable_reason ?? "当前条件没有足够明确的可比样本")}{t("；不把未识别型号合并成可信行情，也不静默回退到旧混合统计。")}</p> : <>
-      <p>{t("本层")}{" "}{summary.count} {" "}{t("件 · 中位")}{" "}{money(summary.median)} {" "}{t("· 范围")}{" "}{money(summary.min)}–{money(summary.max)}。{summary.count<5 ? t("样本少，不展示精确排名或价格评分。") : reference ? t((layer==='strict'?reference.strict:reference.broad).position) : t("仅本层配置范围，不能代替全项目行情。")}</p>
-      <PriceHistogram data={distribution} candidatePrice={reference?.current_quote?.valid?Number(reference.current_quote.amount):null} selectBin={ids=>setBin({scope:key,ids})} />
-    </>}
-    <p className="sp-muted">{t("型号、成色和配件来自保存声明；未知信息不等于已核验。当前统计不表示历史 AI 报告已重新评估。重算于")}{" "}{date(market.as_of)}。</p>
-  </Panel><Panel><div className="sp-between"><h2>{t("比较样本 ·")}{" "}{shown.length} {" "}{t("件")}</h2>{bin?.scope===key?<button onClick={()=>setBin(null)}>{t("显示本层全部样本")}</button>:null}</div>
-    <div className="sp-market-samples">{shown.map(({card})=><button key={card.listing_id} onClick={()=>select(card.listing_id)}><span>#{card.listing_id} · {card.title}</span><b>{money(card.price_value)}</b></button>)}</div>
-  </Panel></div>;
+  return data.market ? <ComparableMarket data={data} market={data.market} select={select} /> : <LegacyMarketAnalysis data={data} rows={rows} select={select} />;
 }
 
 // Compatibility for older saved API snapshots without the P3 projection.

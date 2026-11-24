@@ -54,6 +54,8 @@ def card(i,title='NS2 Pro手柄 几乎全新 带原装盒子和数据线 包邮'
     ('Switch 2 Pro手柄 送保护壳 几乎全新','single'),('Switch2 Pro保护壳单卖','accessory'),
     ('Switch 2 Pro手柄 数据线齐全','single'),('NS2 Pro手柄 无盒送保护壳','single'),
     ('NS2 Pro手柄 总共7个打包出','bundle'),('NS2 Pro手柄 定金100','conditional_price'),
+    ('拍卖一个全新ns2Pro手柄，最终以成交价为准','conditional_price'),
+    ('NS2 Pro手柄 99元起拍','conditional_price'),('NS2 Pro手柄 不拍卖','single'),
     ('MacBook Pro 电源线 配件','accessory')])
 def test_sale_type_without_blanket_accessory_keyword(title,expected):
     assert describe(card(1,title))['sale_type']==expected

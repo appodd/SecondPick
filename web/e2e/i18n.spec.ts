@@ -105,11 +105,11 @@ test('settings, listing details and monitor error feedback switch live using iso
   await page.goto('/settings');
   await page.locator('.sp-language select').selectOption('en');
   await expect(page.getByRole('heading', { name: 'System Settings', exact: true })).toBeVisible();
-  await expect(page.locator('.ss-service-info')).toHaveCount(4);
-  for (const description of await page.locator('.ss-service-info p').allTextContents()) {
-    expect(description).not.toMatch(/[\u3400-\u9fff]/);
-  }
-  for (const section of ['overview', 'diagnostics', 'xianyu', 'codex', 'vision']) {
+  const navigation = page.getByRole('navigation', { name: 'System Configuration', exact: true });
+  await expect(navigation.getByRole('button')).toHaveCount(4);
+  await expect(navigation).not.toContainText(/[\u3400-\u9fff]/);
+  await expect(page.getByRole('region', { name: 'System status', exact: true })).not.toContainText(/[\u3400-\u9fff]/);
+  for (const section of ['diagnostics', 'xianyu', 'codex', 'vision']) {
     await page.goto(`/settings?section=${section}`);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     await page.screenshot({ path: info.outputPath(`en-settings-${section}.png`), fullPage: true });
@@ -169,7 +169,7 @@ test('saved listings and shortlist selection retain their business context acros
 test('acceptance fixes: chart currency and candidate verification disclaimer match both languages', async ({page}, info) => {
   const data = await (await page.request.get('/api/projects/10/overview')).json();
   const id = data.cards[0].listing_id;
-  data.cards = data.cards.slice(0, 2);
+  data.cards = data.cards.slice(0, 2).map((card: { price_value: number }, index: number) => ({ ...card, price_value: 5101 + index }));
   data.total = 2;
   data.goal_context = {...data.goal_context, current_revision: 1, report_current: true};
   data.report = {id: 9001, goal_revision: 1, evidence_current: true, candidate_ids_json: JSON.stringify([id]), content: '保留报告原文，不翻译', created_at: '2026-11-09T12:00:00Z', snapshot_at: '2026-11-09T12:00:00Z', limited: 1};
@@ -184,6 +184,7 @@ test('acceptance fixes: chart currency and candidate verification disclaimer mat
     await page.locator('.sp-market-chart').screenshot({path: info.outputPath(`${locale}-currency.png`), animations: 'disabled'});
     await page.goto('/projects/10?view=products');
     await page.locator('tbody tr').filter({hasText: data.cards[0].title}).locator('.sp-product-cell').click();
+    await page.getByText(locale === 'en' ? 'More Listing and Seller Evidence' : '更多商品与卖家证据', { exact: true }).click();
     await expect(page.locator('.le-recommendation')).toContainText(locale === 'en' ? 'item or seller has been independently verified' : '不等于已完成实物或卖家核验');
     await page.locator('.le-recommendation').scrollIntoViewIfNeeded();
     await page.screenshot({path: info.outputPath(`${locale}-candidate-disclaimer.png`), animations: 'disabled'});
@@ -211,12 +212,12 @@ test('acceptance fixes: populated shortlist, research reasons and vision connect
   }
   await page.screenshot({path: info.outputPath('en-shortlist.png'), animations: 'disabled', fullPage: true});
   await page.goto('/projects/10?view=research');
-  await page.locator('.ua-research-scheduling > summary').click();
-  await expect(page.getByText('Automatic research is not authorized. You can manually start research on a limited selection.', {exact: true})).toBeVisible();
+  await expect(page.getByText('Auto-research not enabled', {exact: true})).toBeVisible();
+  await page.getByRole('button', {name: 'Coverage and sample selection', exact: true}).click();
   await page.locator('.sp-research-coverage > summary').click();
   await page.locator('.sp-research-coverage details > summary').click();
   await expect(page.locator('.sp-research-coverage details ul')).not.toContainText(/[\u3400-\u9fff]/);
-  await expect(page.getByRole('heading', {name: 'Research Run History'})).toBeVisible();
+  await expect(page.getByRole('heading', {name: 'Research activity'})).toBeVisible();
   await page.screenshot({path: info.outputPath('en-research-reasons.png'), animations: 'disabled', fullPage: true});
   await page.route('**/api/vision/profiles', route => route.fulfill({json: {revision:1,enabled:false,current_id:'synthetic',storage:'windows_dpapi',providers:[{id:'deepseek',endpoint:'https://example.invalid',models:['synthetic-vision']}],profiles:[{id:'synthetic',revision:1,provider:'deepseek',model:'synthetic-vision',timeout_seconds:300,max_output_tokens:3000,current:true,key_configured:true,capability_declared:true,verification:{state:'verified'}}]}}));
   await page.goto('/settings?section=vision');

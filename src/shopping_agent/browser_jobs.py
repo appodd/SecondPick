@@ -6,7 +6,7 @@ import re
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 from shopping_agent.config import AppConfig
 from shopping_agent.conversation_store import ConversationStore
@@ -174,13 +174,13 @@ class BrowserJobStore:
             cursor = conn.execute("INSERT INTO browser_jobs(kind,state,created_at) VALUES('login','queued',?)", (utc_now_iso(),))
             return self._record(conn.execute("SELECT * FROM browser_jobs WHERE id=?", (cursor.lastrowid,)).fetchone())
 
-    def create_collection(self, task_id, request_id, query, max_pages, retry_of=None, *, investigation_id=None):
+    def create_collection(self, task_id, request_id, query, max_pages, retry_of=None, *, investigation_id=None, connection=None):
         if type(max_pages) is not int or not 1 <= max_pages <= min(3, self.config.max_pages_per_platform):
             raise BrowserJobError("invalid_scope", "采集页数超出配置范围。", 400)
         if not isinstance(query, str) or len(query.strip()) > 120:
             raise BrowserJobError("invalid_scope", "搜索词不能超过 120 字。", 400)
         query = query.strip()
-        with self.transaction() as conn:
+        with (self.transaction() if connection is None else nullcontext(connection)) as conn:
             request = conn.execute("SELECT * FROM action_requests WHERE id=? AND task_id=?", (request_id, task_id)).fetchone()
             if request is None:
                 raise BrowserJobError("not_found", "请求不属于当前任务。", 404)

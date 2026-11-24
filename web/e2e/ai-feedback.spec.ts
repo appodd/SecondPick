@@ -17,6 +17,9 @@ test("long parsing is visible, duplicate-safe, editable, reduced-motion aware an
   await page.route("**/api/project-goal-drafts", async route => { calls++; await gate; await route.fulfill({ json: result }); });
   await page.clock.install();
   const dialog = await open(page);
+  const autoResearch = dialog.getByRole("checkbox", { name: /自动批次研究/ });
+  await expect(autoResearch).toBeChecked();
+  await autoResearch.uncheck();
   await dialog.getByRole("button", { name: "AI 解析需求", exact: true }).dblclick();
   const feedback = dialog.getByLabel("AI 处理反馈");
   await expect(feedback).toContainText("AI 正在解析选购目标…");
@@ -38,7 +41,7 @@ test("long parsing is visible, duplicate-safe, editable, reduced-motion aware an
   await expect(dialog.getByLabel("项目名称", { exact: true })).toHaveValue("MacBook 选购");
   await expect(dialog.getByLabel("预算上限（元）", { exact: true })).toHaveValue("4200");
   await expect(dialog.getByRole("textbox", { name: "硬条件（每行一项）", exact: true })).toHaveValue("32GB 内存");
-  await expect(dialog.getByRole("checkbox", { name: /自动批次研究/ })).not.toBeChecked();
+  await expect(autoResearch).not.toBeChecked();
   await expect(dialog.getByLabel("已整理的选购条件")).toContainText("32GB 内存");
   await expect(dialog.getByRole("progressbar")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);

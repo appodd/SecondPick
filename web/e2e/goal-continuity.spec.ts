@@ -37,12 +37,14 @@ test('current research state follows server queue, execution, failure and comple
     d.studies=[{id:230,origin:'automatic_calibration',kind:'initial',state,goal_revision:2,listing_ids:[],created_at:'2026-11-03',snapshot_at:'2026-11-03',error:state==='failed'?'Synthetic quota error':null,result:state==='completed'?{content:'Synthetic completed calibration',candidate_ids:[]}:null}];
     await r.fulfill({json:d});
   });
-  for(const [value,kind]of[['queued','waiting'],['running','running'],['failed','attention'],['completed','success']]){
+  const activity = page.locator('#research-run-230');
+  for(const [value,kind]of[['queued','waiting'],['running','running'],['failed','inactive'],['completed','success']]){
     state=value;await page.goto('/projects/10?view=research');
-    await expect(page.locator('.sp-research-featured .sp-status')).toHaveAttribute('data-kind',kind);
+    await expect(activity.locator('.sp-status')).toHaveAttribute('data-kind',kind);
     await expect(page.getByRole('heading',{name:'研究 #230 · 目标校准',exact:true})).toBeVisible();
+    if (value === 'failed') await expect(activity).toContainText('Synthetic quota error');
   }
-  await expect(page.locator('.sp-research-featured')).toContainText('Synthetic completed calibration');
+  await expect(activity).toContainText('Synthetic completed calibration');
 });
 
 test('goal preview checks budget and memory without saving, collecting or invoking AI',async({page})=>{
@@ -65,17 +67,18 @@ test('goal preview checks budget and memory without saving, collecting or invoki
 test('legacy goal revision preserves report as history and does not relabel active study',async({page})=>{
   const data=await fixture(page);data.change();await page.goto('/projects/10?view=overview');
   await expect(page.locator('.sp-current-report')).toHaveClass(/sp-report-historical/);await expect(page.locator('.sp-overview-caution')).toContainText('历史参考');
-  await page.locator('summary').filter({hasText:'运行详情'}).click();await expect(page.getByText('当前目标下已评估数量暂不可确认。',{exact:false})).toBeVisible();
   await page.getByRole('navigation',{name:'当前项目',exact:true}).getByRole('button',{name:'Agent 研究',exact:true}).click();
   await expect(page.getByRole('heading',{name:'研究 #701 · 增量研究',exact:true})).toBeVisible();
+  await page.getByText('手动研究',{exact:true}).click();
   await expect(page.getByRole('button',{name:'研究下一个有限批次',exact:true})).toBeDisabled();
   await page.getByRole('navigation',{name:'当前项目',exact:true}).getByRole('button',{name:'候选清单',exact:true}).click();
-  await expect(page.getByRole('region',{name:'候选来源与新鲜度'})).toContainText('适用性待确认');
+  await expect(page.getByText('报告的目标或证据版本暂无法确认，适用性待确认。',{exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:'取消收藏商品 #143',exact:true})).toBeVisible();expect(data.writes).toEqual([]);
 });
 
 test('unavailable goal record prevents research and keeps saved report unconfirmed',async({page})=>{
   const data=await fixture(page);data.fail();await page.goto('/projects/10?view=research');
+  await page.getByText('手动研究',{exact:true}).click();
   await expect(page.getByRole('button',{name:'研究下一个有限批次',exact:true})).toBeDisabled();
   await page.goto('/projects/10?view=overview');await expect(page.locator('.sp-current-report')).toHaveClass(/sp-report-historical/);
   await expect(page.locator('.sp-overview-caution')).toContainText('暂不可确认');expect(data.writes).toEqual([]);
@@ -154,11 +157,27 @@ test("a versioned old running study stays historical and report history retains 
   });
   await page.route("**/api/projects/10/reports",route=>route.fulfill({json:{items:[{id:42,goal_revision:1,content:"目标v1的真实历史字段测试文本",candidate_ids_json:"[]",snapshot_at:"2026-10-22T00:00:00Z",created_at:"2026-10-22T00:01:00Z",limited:1}],has_more:false,next_before_id:null}}));
   await page.goto("/projects/10?view=research");
-  await expect(page.locator(".sp-research-featured")).toContainText("历史目标结果");
+  await expect(page.locator("#research-run-701")).toContainText("历史目标");
   await expect(page.getByText("正在按目标 v2 研究",{exact:true})).toHaveCount(0);
   await page.getByText("任务详情与证据",{exact:true}).click();
   await expect(page.getByText(/目标 v1（历史目标，不覆盖当前结论）/)).toBeVisible();
-  await page.getByText("历史研究报告",{exact:true}).click();
+  const resources = page.locator(".sp-research-activity-header");
+  const coverage = resources.getByRole("button", {name:"研究覆盖与选样",exact:true});
+  const history = resources.getByRole("button", {name:"查看历史报告",exact:true});
+  const positions = () => resources.locator(".sp-research-resource-link").evaluateAll(buttons =>
+    buttons.map(button => [(button as HTMLElement).offsetLeft, (button as HTMLElement).offsetTop]));
+  const closedPositions = await positions();
+  await coverage.click();
+  await expect(coverage).toHaveAttribute("aria-expanded", "true");
+  expect(await positions()).toEqual(closedPositions);
+  await history.click();
+  await expect(history).toHaveAttribute("aria-expanded", "true");
+  await expect(coverage).toHaveAttribute("aria-expanded", "false");
+  expect(await positions()).toEqual(closedPositions);
+  await history.click();
+  await expect(history).toHaveAttribute("aria-expanded", "false");
+  expect(await positions()).toEqual(closedPositions);
+  await history.click();
   await page.getByRole("button",{name:/报告 #42 · 目标 v1/}).click();
   const reader=page.getByRole("dialog",{name:"完整研究报告",exact:true});
   await expect(reader).toContainText("本报告基于目标 v1");

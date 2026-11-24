@@ -15,7 +15,9 @@ const coverageFields = [
 ] as const;
 function count(value: number | undefined) { return Number.isSafeInteger(value) && value! >= 0 ? value : "—"; }
 
-export function AgentResearchStatus({ data, compact = false, details, showSchedule = true }: { data: ProjectOverview; compact?: boolean; details?: () => void; showSchedule?: boolean }) {
+export function AgentResearchStatus({ data, compact = false, details, showSchedule = true, showExecution = true }: {
+  data: ProjectOverview; compact?: boolean; details?: () => void; showSchedule?: boolean; showExecution?: boolean;
+}) {
   useLocale();
   const current = researchExecution(data);
   const schedule = researchScheduling(data);
@@ -29,7 +31,7 @@ export function AgentResearchStatus({ data, compact = false, details, showSchedu
     <p className="sp-status-time">{t(visible.action ?? visible.reason ?? "")}</p></div>;
   const active = data.studies.find(study => study.state === "running") ?? data.studies.find(study => study.state === "queued");
   return <>{showSchedule ? <div className="sp-config-status"><StatusBadge status={schedule} live /></div> : null}
-    <ExecutionStatus status={current} />
+    {showExecution && <ExecutionStatus status={current} />}
     {active && visible.kind !== "unknown" ? <a className="sp-research-run-link" href={`#research-run-${active.id}`}>{t("查看")}{active.state === "running" ? t("当前") : t("排队")}{t("研究详情 →")}</a> : null}
     <SnapshotNotice />
     {visible.kind === "unknown" ? <p className="sp-status-time">{t("当前执行暂不可确认；以下保留最近读取的覆盖统计。")}</p> : null}

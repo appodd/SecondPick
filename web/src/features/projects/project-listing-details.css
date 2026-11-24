@@ -13,9 +13,7 @@
   position: absolute; inset: auto 5px 5px auto; display: block; padding: 2px 6px; border-radius: 6px;
   color: white; background: #172033; font-size: 11px;
 }
-.sp-listing-gallery :is(.sp-gallery-prepare, .sp-gallery-refresh) { grid-column: 1 / -1; font-size: 12px; margin: 0; justify-self: start; }
-.sp-listing-gallery .sp-gallery-prepare:not([open]) { border: 0; padding: 0; color: var(--sp-muted); }
-.sp-listing-gallery .sp-gallery-prepare :is(small, label) { overflow-wrap: anywhere; }
+.sp-listing-gallery :is(.sp-gallery-download, .sp-gallery-refresh) { grid-column: 1 / -1; font-size: 12px; margin: 0; justify-self: start; }
 .sp-listing-identity { min-width: 0; grid-column: 2; grid-row: 1; }
 .sp-listing-title-row { display: flex; align-items: start; justify-content: space-between; gap: 8px; }
 .sp-listing-title-row h2 { margin: 0; font-size: clamp(17px, 2.2vw, 23px); line-height: 1.37; overflow-wrap: anywhere; }
@@ -56,15 +54,15 @@
 .sp-listing-questions { padding-inline-start: 19px; margin: 8px 0; overflow-wrap: anywhere; }
 .sp-listing-questions li { margin: 4px 0; }
 .sp-listing-visual { min-width: 0; }
-.sp-listing-visual > summary {
+.sp-shell .sp-listing-visual > summary {
   display: inline-flex; align-items: center; gap: 9px; max-width: 100%; box-sizing: border-box;
-  padding: 6px 10px 6px 7px; border: 1px solid var(--sp-line); border-radius: 9px;
-  background: #f8faff; color: var(--sp-text, #172033); font-size: 13px; line-height: 1.4; cursor: pointer;
+  padding: 4px 8px; border: 1px solid var(--sp-line); border-radius: 9px;
+  background: #f8faff; font-size: 12px; line-height: 1.4; cursor: pointer;
 }
 .sp-listing-visual > summary::-webkit-details-marker { display: none; }
-.sp-listing-visual > summary:hover, .sp-listing-visual[open] > summary { background: #f0f4ff; border-color: #d2dcf7; }
+.sp-shell .sp-listing-visual > summary:hover, .sp-shell .sp-listing-visual[open] > summary { background: #f0f4ff; border-color: #d2dcf7; }
 .sp-listing-visual-icon {
-  display: grid; flex: none; place-items: center; width: 28px; height: 28px;
+  display: grid; flex: none; place-items: center; width: 24px; height: 24px;
   border-radius: 7px; background: #e8efff; color: var(--sp-blue);
 }
 .sp-listing-visual-label {

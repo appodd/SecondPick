@@ -95,7 +95,13 @@ def create_app(config_path: Path, settings_path: Path) -> FastAPI:
             engine = getattr(app.state, "monitor_engine", None) or GoofishEngine(config)
             app.state.monitor_coordinator = MonitorCoordinator(app.state.monitor_store, engine)
             app.state.project_research = ProjectResearch(config, runtime, app.state.monitor_store)
-            app.state.project_research.visual_settings_reader = app.state.vision_settings.read
+            from shopping_agent.project_investigations import ProjectInvestigations
+            investigations = ProjectInvestigations(app.state.project_research)
+            app.state.project_research.automatic_detail_tick = lambda: investigations.automatic_tick(
+                app.state.browser_store, app.state.browser_coordinator,
+                lambda: load_effective_config(config_path, settings_path),
+            )
+            app.state.project_research.visual_settings_reader = app.state.vision_settings.profiles.interactive
             from shopping_agent.web.visual_investigation_routes import service as visual_investigation_service
             visual_investigation_service(app)
             app.state.monitor_store.window_guard = app.state.project_research.settle_windows
@@ -202,12 +208,23 @@ def create_app(config_path: Path, settings_path: Path) -> FastAPI:
     def health() -> HealthResponse:
         return HealthResponse(status="ok")
 
+    def research_cli_status(request: Request, config: AppConfig) -> CodexStatus:
+        runtime = getattr(request.app.state, "codex_runtime", None)
+        if isinstance(runtime, CodexRuntime):
+            return setup_status.check_codex_availability(
+                codex_bin=runtime.resolved_codex_bin, cwd=str(runtime.project_root)
+            )
+        return setup_status.check_codex_availability(codex_bin=config.codex_bin)
+
     @app.get("/api/setup/status", response_model=SetupStatus)
     def read_setup_status(
+        request: Request,
         config: Annotated[AppConfig, Depends(get_config)],
         settings: Annotated[UserSettings, Depends(get_settings)],
     ) -> SetupStatus:
-        return setup_status.build_setup_status(config, settings, check_browser=False)
+        return setup_status.build_setup_status(
+            config, settings, check_browser=False, codex=research_cli_status(request, config)
+        )
 
     @app.post("/api/setup/check-environment", response_model=list[SetupCheck])
     def check_environment(
@@ -219,8 +236,10 @@ def create_app(config_path: Path, settings_path: Path) -> FastAPI:
         ]
 
     @app.post("/api/setup/check-codex", response_model=CodexStatus)
-    def check_codex() -> CodexStatus:
-        return setup_status.check_codex_availability()
+    def check_codex(
+        request: Request, config: Annotated[AppConfig, Depends(get_config)]
+    ) -> CodexStatus:
+        return research_cli_status(request, config)
 
     @app.get("/api/settings", response_model=UserSettings)
     def read_settings(

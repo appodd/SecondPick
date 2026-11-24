@@ -10,6 +10,7 @@ import { ExecutionStatus, SnapshotNotice, StatusBadge } from "../../components/s
 import { monitorExecution, monitorScheduling, windowStatus } from "../../components/status/statusModel";
 import { date } from "./projectUi";
 import { useEntryHref } from "./contextNavigation";
+import { WindowResearchSummary } from "./WindowResearchSummary";
 
 export function MonitorTaskDetail({ task, projectId, selectedRun, selectRun, logs, edit, close }: {
   task: MonitorTask; projectId: number; selectedRun?: number; selectRun: (id: number) => void;
@@ -51,6 +52,7 @@ export function MonitorTaskDetail({ task, projectId, selectedRun, selectRun, log
           {run.counts ? <p>{t("该窗口入库记录")}{" "}{run.counts.records} {" "}{t("条 · 涉及去重商品")}{" "}{run.counts.unique_listings} {" "}{t("件，不等于项目去重新增。")}</p> : null}
           {run.config ? <p>{t("执行时规则：")}{run.config.keyword} {" "}{t("· 每轮最多")}{" "}{run.config.max_pages} {" "}{t("页 · 新增详情最多")}{" "}{run.config.max_items} {" "}{t("件。")}</p> : null}
           {run.error ? <p className="sp-error">{t("后端错误：")}{run.error}</p> : null}
+          {run.research_summary ? <WindowResearchSummary summary={run.research_summary} /> : null}
           <p className="sp-muted">{t("窗口有效不等于采集正在执行；窗口已结束不一定是成功完成。")}</p>
           <button data-open-logs onClick={() => logs(run.id)}>{t("查看该任务采集日志")}</button>
           <p className="sp-muted">{t("当前没有窗口与采集器轮次的精确关联，日志需要按真实采集轮次选择。")}</p>

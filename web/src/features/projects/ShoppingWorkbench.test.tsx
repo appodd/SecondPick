@@ -20,12 +20,26 @@ function setup(kind:'products'|'shortlist',d=shoppingFixture(),query=''){
  return {select,openImageEvidence,action};
 }
 describe('candidate decision workbench',()=>{
- it('keeps saving and report provenance visible, without duplicate goods',()=>{setup('shortlist');expect(screen.getAllByRole('article')).toHaveLength(3);expect(within(screen.getAllByRole('article')[1]).getByText(/我的收藏/)).toBeVisible();expect(screen.getByLabelText('候选来源与新鲜度')).toHaveTextContent('不是全库最新排名');expect(screen.getByLabelText('候选来源与新鲜度')).toHaveTextContent('另有 3 件');});
+ it('shows a compact report source only in the report tab and opens the saved report',()=>{
+   const d=shoppingFixture();
+   setup('shortlist',d);
+   expect(screen.getAllByRole('article')).toHaveLength(3);
+   expect(within(screen.getAllByRole('article')[1]).getByText(/我的收藏/)).toBeVisible();
+   expect(screen.queryByText(/来自报告 #/)).toBeNull();
+   const tabs=within(screen.getByRole('group',{name:'候选来源筛选'}));
+   fireEvent.click(tabs.getByRole('button',{name:/报告候选/}));
+   expect(screen.getByText(new RegExp(`来自报告 #${d.report!.id}`))).toBeVisible();
+   fireEvent.click(screen.getByRole('button',{name:'查看报告 →'}));
+   expect(within(screen.getByRole('dialog',{name:'完整研究报告'})).getByRole('heading',{name:`研究报告 #${d.report!.id}`})).toBeVisible();
+   fireEvent.keyDown(document,{key:'Escape'});
+   fireEvent.click(tabs.getByRole('button',{name:/我的收藏/}));
+   expect(screen.queryByText(/来自报告 #/)).toBeNull();
+ });
  it('shows explicit risk, missing evidence and seller basis',()=>{setup('shortlist');const cards=screen.getAllByRole('article');expect(within(cards[0].querySelector('.ux2-card-unknowns')!).getByText('没有维修记录。')).toBeVisible();expect(screen.getAllByText('两处成色描述不一致。')[0]).toBeVisible();expect(screen.getAllByText('卖家描述 · 未独立核实')[0]).toBeVisible()});
  it('does not compare implicitly or submit when selecting',()=>{const {action}=setup('shortlist');expect(screen.queryByLabelText('候选结构化比较')).toBeNull();expect(screen.queryByLabelText('已选比较商品')).toBeNull();fireEvent.click(screen.getByRole('checkbox',{name:'对比 NS2 Pro 手柄 1'}));fireEvent.click(screen.getByRole('checkbox',{name:'对比 NS2 Pro 手柄 2'}));expect(open).not.toHaveBeenCalled();expect(action).not.toHaveBeenCalled();expect(screen.getByRole('table')).toHaveTextContent('卖家自述成色');fireEvent.click(screen.getByRole('button',{name:'向 Agent 提问'}));expect(open).toHaveBeenCalledWith(expect.objectContaining({role:'decision',ids:[1,2]}));expect(action).not.toHaveBeenCalled()});
  it('retains selections across source filters and explicit URL refresh',()=>{setup('shortlist',shoppingFixture(),'&compare=1,2');expect(screen.getByRole('table')).toBeVisible();fireEvent.click(within(screen.getByRole('group',{name:'候选来源筛选'})).getByRole('button',{name:/我的收藏/}));expect(screen.getByTestId('location')).toHaveTextContent('compare=1%2C2');expect(screen.getByRole('table')).toHaveTextContent('NS2 Pro 手柄 1');});
  it('does not permit more than four selections or truncate an oversized URL into an AI call',()=>{const d=shoppingFixture();d.favorites=[2,3,4,5];setup('shortlist',d,'&compare=1,2,3,4,5');expect(screen.getByRole('alert')).toHaveTextContent('最多并排比较 4 件');expect(screen.getByRole('button',{name:'向 Agent 提问'})).toBeDisabled();expect(screen.queryByRole('table')).toBeNull();expect(open).not.toHaveBeenCalled()});
- it('labels old nominations and does not label old criteria current',()=>{const d=shoppingFixture();d.goal_context!.current_revision=2;d.goal_context!.report_current=false;setup('shortlist',d);expect(within(screen.getByLabelText('候选来源与新鲜度')).getByRole('status')).toHaveTextContent('推荐来自历史报告');expect(screen.queryByText('当前目标下的逐项判断')).toBeNull();expect(screen.getAllByText('报告当时的判断 · 适用性需核对')).toHaveLength(2)});
+ it('labels old nominations and does not label old criteria current',()=>{const d=shoppingFixture();d.goal_context!.current_revision=2;d.goal_context!.report_current=false;setup('shortlist',d);expect(screen.getByText(/推荐来自历史报告/)).toHaveAttribute('role','status');expect(screen.queryByText('当前目标下的逐项判断')).toBeNull();expect(screen.getAllByText('报告当时的判断 · 适用性需核对')).toHaveLength(2)});
  it('opens the same correct detail and a scoped question draft',()=>{const {select,action}=setup('shortlist');const card=screen.getAllByRole('article')[0];fireEvent.click(within(card).getByRole('button',{name:/查看商品与证据/}));expect(select).toHaveBeenCalledWith(1);fireEvent.click(within(card).getByRole('button',{name:'准备追问'}));expect(open).toHaveBeenCalledWith(expect.objectContaining({ids:[1],role:'products'}));expect(action).not.toHaveBeenCalled()});
  it('opens image evidence separately from the default details',()=>{
    const {select,openImageEvidence,action}=setup('shortlist');
@@ -37,8 +51,21 @@ describe('candidate decision workbench',()=>{
    expect(action).not.toHaveBeenCalled();
  });
  it('uses only the existing favorite API on explicit action',async()=>{const favorite=vi.spyOn(projectApi,'favorite').mockResolvedValue({});setup('shortlist');expect(favorite).not.toHaveBeenCalled();fireEvent.click(screen.getByRole('button',{name:'收藏商品 #1'}));await waitFor(()=>expect(favorite).toHaveBeenCalledWith(3,1,true));expect(open).not.toHaveBeenCalled()});
- it('preserves unavailable report IDs as an explicit count',()=>{const d=shoppingFixture();d.report!.candidate_ids_json='[1,2,999]';setup('shortlist',d);expect(screen.getByText(/另有 1 件商品资料暂不可读取/)).toBeVisible()});
- it('distinguishes missing version information from a confirmed change',()=>{const d=shoppingFixture();delete d.report!.goal_revision;setup('shortlist',d);expect(screen.getByLabelText('候选来源与新鲜度')).toHaveTextContent('适用性待确认');expect(screen.getByLabelText('候选来源与新鲜度')).not.toHaveTextContent('已变化')});
+ it('preserves unavailable report IDs as an explicit count',()=>{const d=shoppingFixture();d.report!.candidate_ids_json='[1,2,999]';setup('shortlist',d);expect(screen.getByText('报告中有 1 件商品资料暂不可读取。')).toBeVisible()});
+ it('distinguishes missing version information from a confirmed change',()=>{const d=shoppingFixture();delete d.report!.goal_revision;setup('shortlist',d);expect(screen.getByText('报告的目标或证据版本暂无法确认，适用性待确认。')).toBeVisible();expect(screen.queryByText(/目标或证据已变化/)).toBeNull()});
+ it('distinguishes a finished report without candidates from a report that has not been generated',()=>{
+   const d=shoppingFixture();
+   d.report!.candidate_ids_json='[]';
+   setup('shortlist',d,'&collection=report');
+   expect(screen.getByRole('heading',{name:`报告 #${d.report!.id} 未列出候选`})).toBeVisible();
+   expect(screen.getByRole('link',{name:'浏览全部商品 →'})).toBeVisible();
+   expect(screen.getByRole('button',{name:'查看报告 →'})).toBeVisible();
+   cleanup();
+   d.report=null;
+   setup('shortlist',d,'&collection=report');
+   expect(screen.getByRole('heading',{name:'尚未生成研究报告'})).toBeVisible();
+   expect(screen.queryByRole('button',{name:'查看报告 →'})).toBeNull();
+ });
  it('keeps an empty shortlist honest instead of promoting ordinary products',()=>{const d=shoppingFixture();d.report=null;d.favorites=[];setup('shortlist',d);expect(screen.getByRole('heading',{name:'先留下几件值得比较的商品'})).toBeVisible();expect(screen.queryAllByRole('article')).toHaveLength(0);expect(open).not.toHaveBeenCalled()});
 });
 describe('product browsing continuity',()=>{
@@ -48,7 +75,20 @@ describe('product browsing continuity',()=>{
  it('clears selections outside the filtered results and removes the bulk toolbar',()=>{setup('products');fireEvent.click(screen.getByRole('checkbox',{name:'选择 NS2 Pro 手柄 1'}));fireEvent.change(screen.getByRole('textbox',{name:'搜索商品'}),{target:{value:'手柄 2'}});expect(screen.queryByText('已选择 1 件')).toBeNull();expect(screen.queryByRole('button',{name:'比较所选'})).toBeNull();fireEvent.change(screen.getByRole('textbox',{name:'搜索商品'}),{target:{value:''}});expect(screen.getByRole('checkbox',{name:'选择 NS2 Pro 手柄 1'})).not.toBeChecked()});
  it('connects explicit product selection to comparison without modifying favorites',()=>{const {action}=setup('products');fireEvent.click(screen.getByRole('checkbox',{name:'选择 NS2 Pro 手柄 1'}));fireEvent.click(screen.getByRole('checkbox',{name:'选择 NS2 Pro 手柄 2'}));fireEvent.click(screen.getByRole('button',{name:'比较所选'}));expect(screen.getByTestId('location')).toHaveTextContent('view=shortlist');expect(screen.getByTestId('location')).toHaveTextContent('compare=1%2C2');expect(action).not.toHaveBeenCalled();expect(open).not.toHaveBeenCalled()});
  it('shows no-match state without pretending products do not exist',()=>{setup('products');fireEvent.change(screen.getByRole('textbox',{name:'搜索商品'}),{target:{value:'不会匹配的文字'}});expect(screen.getByRole('heading',{name:'没有匹配的商品'})).toBeVisible();fireEvent.click(screen.getAllByRole('button',{name:'清除筛选'})[0]);expect(screen.getByRole('table')).toBeVisible()});
- it('retains select-page behavior and the partial selection indicator',()=>{setup('products');fireEvent.click(screen.getByRole('checkbox',{name:'选择 NS2 Pro 手柄 1'}));expect((screen.getByRole('checkbox',{name:'全选当前页'}) as HTMLInputElement).indeterminate).toBe(true);fireEvent.click(screen.getByRole('button',{name:'选择当前页'}));expect(screen.getByRole('checkbox',{name:'全选当前页'})).toBeChecked()});
+ it('uses the table header for page selection and keeps the card-view action',()=>{
+   setup('products');
+   const selectPage=screen.getByRole('checkbox',{name:'全选当前页'});
+   expect(screen.queryByRole('button',{name:'选择当前页'})).toBeNull();
+   fireEvent.click(screen.getByRole('checkbox',{name:'选择 NS2 Pro 手柄 1'}));
+   expect(selectPage).toBePartiallyChecked();
+   fireEvent.click(selectPage);
+   expect(selectPage).toBeChecked();
+   fireEvent.click(selectPage);
+   expect(selectPage).not.toBeChecked();
+   fireEvent.click(screen.getByRole('button',{name:'卡片'}));
+   fireEvent.click(screen.getByRole('button',{name:'选择当前页'}));
+   screen.getAllByRole('checkbox',{name:/选择 NS2 Pro/}).forEach(input=>expect(input).toBeChecked());
+ });
 });
 
 describe('IME composition and filtered selection safety',()=>{

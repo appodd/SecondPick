@@ -71,6 +71,34 @@ def test_command_is_fixed_read_only_and_uses_stdin(tmp_path: Path) -> None:
     assert "resume" not in command
 
 
+def test_image_call_is_ephemeral_and_only_stages_selected_bytes(runtime, monkeypatch):
+    calls = []
+    image = b'synthetic-only'
+
+    class Process:
+        returncode = 0
+
+        def __init__(self, command, **options):
+            directory = options['cwd']
+            assert directory != runtime.project_root
+            assert command[-4:-3] == ['--image']
+            assert Path(command[-3]).read_bytes() == image
+            assert command[-2:] == ['--', '-']
+            assert '--ignore-user-config' in command and '--ephemeral' in command
+            assert 'shell_tool' in command and 'web_search="disabled"' in command
+            self.output = Path(command[command.index('-o')+1])
+            calls.append(directory)
+
+        def communicate(self, *, input, timeout):
+            assert input == 'Only this image' and timeout == 10
+            self.output.write_text('{"observations":[]}', encoding='utf-8')
+
+    monkeypatch.setattr(subprocess, 'Popen', Process)
+    result = runtime.run_image_json('Only this image', [('image/png', image)], {}, timeout_seconds=10)
+    assert json.loads(result) == {'observations': []}
+    assert len(calls) == 1 and not calls[0].exists()
+
+
 def test_runtime_prefers_windows_codex_cmd_shim(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -291,6 +319,15 @@ def test_rejects_out_of_scope_answer_and_action_request(runtime: CodexRuntime) -
     for raw in values:
         with pytest.raises(InvalidCodexResult, match="scope"):
             runtime.parse_result(raw, allowed_listing_ids={12})
+
+
+def test_report_answer_uses_the_listing_scope_instead_of_the_chat_limit(runtime: CodexRuntime) -> None:
+    ids = [7, 2, 3, 1, 5, 4, 6]
+    raw = json.dumps(dict(type="answer", content="ok", candidate_ids=ids))
+    result = runtime.parse_result(raw, allowed_listing_ids=set(ids), report_recommendations=True)
+    assert result.candidate_ids == ids
+    with pytest.raises(InvalidCodexResult, match="scope"):
+        runtime.parse_result(raw, allowed_listing_ids=set(ids) - {7}, report_recommendations=True)
 
 
 @pytest.mark.parametrize("action", ["detail", "media", "ocr"])

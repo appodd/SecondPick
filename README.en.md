@@ -21,7 +21,7 @@ Keep listings, evidence, and research history together on your own machine.
 
 **Collection and analysis can be used separately.** With automatic research disabled and no manual AI requests, the app does not call models to analyze listings. Collection still requires an engine environment and Xianyu login; AI drafting, research, and follow-up questions are configured when needed.
 
-**Account authentication and research authorization serve different purposes.** CLI authentication connects the AI service. Automatic research requires separate authorization for each shopping project and is off by default. Completing AI-enhanced setup does not grant that authorization.
+**Account authentication and research authorization serve different purposes.** CLI authentication connects the AI service. The new-project form selects automatic research by default. You can clear it before creating the project. Completing AI-enhanced setup does not grant that authorization.
 
 Vision is optional in both modes. A missing vision configuration or failed vision verification does not block onboarding. You can start in Basic mode and add AI later through **Settings → 使用引导 (Usage guide)**; switching modes does not start collection or research or change existing project permissions.
 
@@ -162,7 +162,7 @@ For read-only checks, use `python scripts/setup_monitor.py --check-only`. Existi
 
 #### Optional: AI and image capabilities
 
-For AI drafting, text research, or follow-up questions, configure Codex CLI and account authentication. Reopen **Settings → 使用引导 (Usage guide)**, select **AI-enhanced mode**, pass the additional checks, and select **完成 AI 增强配置并开始使用**. Automatic research still requires separate authorization for each project and is off by default. Completing onboarding does not start collection or research.
+For AI drafting, text research, or follow-up questions, configure Codex CLI and account authentication. Reopen **Settings → 使用引导 (Usage guide)**, select **AI-enhanced mode**, pass the additional checks, and select **完成 AI 增强配置并开始使用**. Automatic research is authorized per project. The new-project form selects it by default, and you can clear it before creating the project. Completing onboarding does not start collection or research.
 
 For vision analysis, install the optional extra from the repository root in the activated project environment, then configure, verify, and optionally enable the service under Vision Models:
 

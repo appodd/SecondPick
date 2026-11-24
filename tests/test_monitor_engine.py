@@ -65,6 +65,12 @@ class DetailPage:
     def __init__(self, keyword, number):
         self.keyword, self.number, self.url = keyword, number, "about:blank"
         self.frames = [DiagnosticFrame(self)] if keyword == "dialog-detail" and number == 101 else []
+        self.context = self
+    async def new_cdp_session(self, page): return self
+    async def send(self, method, options):
+        assert method == "Page.captureScreenshot" and options["captureBeyondViewport"] is False
+        return {"data": "/9hmaXh0dXJl/9k="}
+    async def detach(self): pass
     def expect_response(self, *args, **kwargs): return self
     async def __aenter__(self): return self
     async def __aexit__(self, *args): pass
@@ -403,10 +409,14 @@ def test_detail_control_failure_preserves_pool_and_requires_explicit_resume(engi
         assert outcome["worker_phase"] == "completed"
         assert outcome["collection"]["raw_saved"] == result["collection"]["raw_saved"] == 1
         assert "frame_diagnostics" not in outcome["safety_stop"]
+        assert "viewport_screenshot" not in outcome["safety_stop"]
         assert "request_denials" not in outcome["safety_stop"] and "request_denials" in stop
         if keyword == "dialog-detail":
             assert outcome["safety_stop"]["verification_state"] == "INCONCLUSIVE"
             assert result["verification_observation"] == "frame_no_marker"
+            assert stop["viewport_screenshot"] == "saved"
+            screenshot = directory / "logs" / f"safety-viewport-{claimed['round_id']}.jpg"
+            assert screenshot.read_bytes() == b"\xff\xd8fixture\xff\xd9"
             trace = stop["frame_diagnostics"]
             assert next(event for event in trace["events"] if event["id"] == trace["decisive_sample_id"])["outcome"] == "frame_no_marker"
         else:
@@ -761,6 +771,92 @@ def test_candidates_and_progress_visible_while_child_is_still_running_then_cance
     assert results[0]["error_code"] == "cancelled" and results[0]["imported"] == 3
     store.finish(monitor["id"], results[0])
     assert store.list(monitor["task_id"])[0]["imported"] == 3
+
+
+@pytest.mark.parametrize("failure_stage", ["live_cards", "live_progress", "final_cards", "persistent_progress"])
+def test_sync_busy_retries_only_local_transactions(engine, monkeypatch, failure_stage):
+    import sqlite3
+    import shopping_agent.monitor_engine as module
+    from shopping_agent.goofish_pipeline import EvidenceJournal
+    from shopping_agent.monitoring import MonitorStore
+
+    value, monitor = engine
+    store = MonitorStore(value.config)
+    store.create(monitor["task_id"], keyword=monitor["keyword"], confirmed=True)
+    claimed = store.claim_due()
+    worker_starts = []
+    events = []
+    lock = connect(value.config.database_path)
+    import_records = module.import_goofish_jsonl
+    connect_progress = module.connect
+
+    def busy():
+        error = sqlite3.OperationalError("synthetic private detail")
+        error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+        return error
+
+    def import_with_contention(*args, **kwargs):
+        name = kwargs["path"].name
+        if (name == "cards.jsonl" and failure_stage.endswith("_cards")
+                and not any(event == "monitor_sync_error" for event, _ in events)):
+            raise busy()
+        result = import_records(*args, **kwargs)
+        if failure_stage == "live_progress" and result["imported"] and name == "cards.jsonl":
+            lock.execute("BEGIN IMMEDIATE")
+        return result
+
+    def progress_connection(*args, **kwargs):
+        if failure_stage == "persistent_progress":
+            raise busy()
+        return connect_progress(*args, **kwargs)
+
+    def record_event(event, **payload):
+        events.append((event, payload))
+        if event == "monitor_sync_error" and lock.in_transaction:
+            lock.rollback()
+
+    def collect(*args, cwd, on_tick, **kwargs):
+        worker_starts.append(cwd)
+        record = {"任务名称": f"shopping-monitor-{claimed['id']}", "搜索关键字": claimed["keyword"],
+                  "爬取时间": "2026-11-23T12:28:45+00:00",
+                  "商品信息": {"商品ID": "8477", "商品链接": "https://www.goofish.com/item?id=8477",
+                               "商品标题": "Synthetic item", "当前售价": "100"}}
+        EvidenceJournal(cwd / "products.jsonl").append(record, "card", round_id=claimed["round_id"])
+        EvidenceJournal(cwd / "cards.jsonl").append(record, "search_card", round_id=claimed["round_id"])
+        if failure_stage != "final_cards":
+            on_tick()
+        (cwd / "outcome.json").write_text('{"error_code": null, "worker_phase": "completed"}', encoding="utf-8")
+
+    monkeypatch.setattr(module, "run_process", collect)
+    monkeypatch.setattr(module, "import_goofish_jsonl", import_with_contention)
+    monkeypatch.setattr(module, "connect", progress_connection)
+    monkeypatch.setattr(module, "lifecycle_event", record_event)
+    monkeypatch.setattr(module, "SYNC_RETRY_STEP_SECONDS", .001)
+    try:
+        result = value.run(claimed, threading.Event())
+    finally:
+        lock.close()
+
+    assert len(worker_starts) == 1
+    assert result["imported"] == result["search_cards"]["imported"] == 1
+    assert result["duplicates"] == result["search_cards"]["duplicates"] == 0
+    failures = [event for name, event in events if name == "monitor_sync_error"]
+    stage = "cards" if failure_stage.endswith("_cards") else "progress"
+    assert all(event["reason"] == stage and event["error_code"] == "database_busy"
+               and event["error_type"] == "OperationalError" and event["frames"]
+               for event in failures)
+    assert "private detail" not in json.dumps(events)
+    persistent = failure_stage == "persistent_progress"
+    assert len(failures) == (module.MAX_SYNC_ATTEMPTS * 2 if persistent else 1)
+    assert result["sync_pending"] is persistent
+    assert result["error_code"] == ("engine_sync_failed" if persistent else None)
+    if not persistent:
+        assert [name for name, _ in events].count("monitor_sync_recovered") == 1
+        assert result["worker_status"]["phase"] == "completed"
+    store.finish(claimed["id"], result)
+    settled = store.list(claimed["task_id"])[0]
+    assert settled["state"] == ("needs_attention" if persistent else "waiting")
+    assert (settled["next_run_at"] is None) is persistent
 
 
 def test_sync_failure_stops_child_keeps_other_streams_and_can_resume(engine, monkeypatch):

@@ -16,6 +16,12 @@ export function validObservations(data: VisualView, taskId: number, listingId?: 
   });
 }
 export function currentObservation(o: VisualObservation) { return o.freshness==="fresh" && o.review_state==="accepted"; }
+export function currentFindings(rows: VisualObservation[], decisionOnly = false) {
+  return rows.filter(o => o.status === "visible" && o.visible_content.trim() && o.mode !== "mock"
+    && (currentObservation(o) || (o.automatic && o.review_state === "pending_review"
+      && o.freshness_reasons?.length === 1 && o.freshness_reasons[0] === "requires_human_review"))
+    && (!decisionOnly || o.decision_relevant)).slice(0,2);
+}
 export function comparisonObservations(rows: VisualObservation[]) {
   // Missing topic is not proof of safe comparability. Count, identity and packaging never become comparison facts.
   return rows.filter(o=>currentObservation(o) && o.status==="visible" && ["surface","accessory","label"].includes(o.subject??""));

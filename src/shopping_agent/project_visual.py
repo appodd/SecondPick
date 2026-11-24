@@ -28,6 +28,11 @@ class ImagePermission(Strict):
     media_id:int=Field(gt=0)
     sha256:str=Field(pattern='^[0-9a-f]{64}$')
 
+class AutomaticVisualLimits(Strict):
+    listings_per_batch:int=Field(default=3,ge=1,le=4)
+    images_per_listing:int=Field(default=3,ge=1,le=3)
+    requests_per_day:int=Field(default=6,ge=1,le=12)
+
 class VisualApproval(Strict):
     id:str=Field(min_length=1,max_length=120)
     task_id:int=Field(gt=0)
@@ -35,8 +40,8 @@ class VisualApproval(Strict):
     goal_revision:int=Field(gt=0)
     item_signature:str
     images:list[ImagePermission]=Field(min_length=1,max_length=3)
-    provider:Literal['deepseek']='deepseek'
-    model:Literal['deepseek-flash']='deepseek-flash'
+    provider:Literal['deepseek','codex']='deepseek'
+    model:Literal['deepseek-flash','cli-default']='deepseek-flash'
     approved:Literal[True]
     upload_authorized:Literal[True]
     downstream_text_authorized:Literal[True]
@@ -45,7 +50,7 @@ class VisualApproval(Strict):
     timeout_seconds:int=Field(default=300,ge=1,le=300)
     max_output_tokens:int=Field(default=3000,ge=128,le=3000)
     request_sha256:str|None=Field(default=None,pattern='^[0-9a-f]{64}$')
-    authorization_source:Literal['per_action','project_policy']='per_action'
+    authorization_source:Literal['per_action','project_policy','automatic_cached']='per_action'
     authorization_revision:int|None=Field(default=None,gt=0)
     analysis_purpose:str=Field(default=DEFAULT_PURPOSE,min_length=1,max_length=500)
 
@@ -125,7 +130,7 @@ def prepare_request(research,approval,goal,card):
     return request
 
 
-def enqueue(research,approval,*,executor=None,start_now=False):
+def enqueue(research,approval,*,executor=None,start_now=False,source_study=None,automatic_limits=None):
     approval=VisualApproval.model_validate(approval)
     if len({i.media_id for i in approval.images})!=len(approval.images):raise ValueError('duplicate_media_permission')
     executor=executor or getattr(research,'visual_executor',None)
@@ -146,6 +151,22 @@ def enqueue(research,approval,*,executor=None,start_now=False):
             raise ValueError('visual_goal_changed')
         prior=visual_decisions.guard_attempts(conn,approval,images,analysis,getattr(research,'visual_limits',None))
         if prior:return prior  # Includes failed/completed attempts; no implicit retry.
+        automatic=approval.authorization_source=='automatic_cached'
+        if automatic:
+            if start_now or source_study is None or automatic_limits is None:
+                raise ValueError('automatic_visual_requires_saved_text')
+            if len(images)>automatic_limits.images_per_listing:
+                raise ValueError('automatic_visual_attachment_limit')
+            counts=conn.execute("""SELECT
+                  COALESCE(SUM(json_extract(x.context_json,'$.visual.source_study_id')=:source),0),
+                  COALESCE(SUM(s.state!='superseded' AND (datetime(COALESCE(s.finished_at,s.created_at))>datetime(:now,'-1 day')
+                    OR s.state IN ('queued','running'))),0)
+                FROM studies s JOIN study_goal_bindings b ON b.study_id=s.id
+                JOIN study_evidence_context x ON x.study_id=s.id
+                WHERE s.task_id=:task AND b.proof='automatic_visual'""",
+                dict(task=approval.task_id,now=research.clock(),source=source_study)).fetchone()
+            if counts[0]>=automatic_limits.listings_per_batch or counts[1]>=automatic_limits.requests_per_day:
+                raise ValueError('automatic_visual_budget_exhausted')
         if start_now and conn.execute("SELECT 1 FROM studies WHERE task_id=? AND state IN ('queued','running')",(approval.task_id,)).fetchone():
             raise ValueError('project_research_busy')
         cursor=conn.execute('INSERT INTO studies(task_id,kind,state,request_json,versions_json,snapshot_at,created_at,request_key) VALUES(?,?,?,?,?,?,?,?)',
@@ -153,10 +174,11 @@ def enqueue(research,approval,*,executor=None,start_now=False):
         study=cursor.lastrowid
         request=freeze(request,images,study,goal['revision'])
         conn.execute('UPDATE studies SET request_json=? WHERE id=?',(request.model_dump_json(),study))
-        conn.execute('INSERT INTO study_goal_bindings VALUES(?,?,?,?)',(study,approval.task_id,goal['revision'],'confirmed_visual'))
-        conn.execute('INSERT INTO study_priorities VALUES(?,?)',(study,100))
+        conn.execute('INSERT INTO study_goal_bindings VALUES(?,?,?,?)',(study,approval.task_id,goal['revision'],'automatic_visual' if automatic else 'confirmed_visual'))
+        conn.execute('INSERT INTO study_priorities VALUES(?,?)',(study,1 if automatic else 100))
         context={'purpose':'visual','visual':{'version':1,'study_id':study,'approval':approval.model_dump(exclude={'analysis_purpose'}),
             'item_signature':approval.item_signature,'images':images,'protocol':PROTOCOL,'analysis':analysis}}
+        if automatic:context['visual']['source_study_id']=source_study
         conn.execute('INSERT INTO study_evidence_context VALUES(?,?)',(study,json.dumps(context,ensure_ascii=False)))
     return study
 
@@ -201,7 +223,11 @@ def normalize(frozen,raw):
     return {'observations':accepted,'withheld':withheld,'actual_inputs':mapping}
 
 def build_payload(request,frozen,approval):
-    adapter=provider_for(approval.provider);body=adapter.build(approval.model,frozen,approval.max_output_tokens)
+    if approval.provider == 'codex':
+        body = {'model': approval.model, 'input': [{'content': [{}]}], 'text': {},
+                'attachments': [{'mime': mime, 'sha256': sha(data)} for mime, data in frozen.images]}
+    else:
+        body = provider_for(approval.provider).build(approval.model,frozen,approval.max_output_tokens)
     text_evidence=[]
     for c in request.candidates:
         card=json.loads(c.data.get('evidence_json','{}'))
@@ -224,16 +250,21 @@ class VisualStageFailure(ValueError):
 
 class ProjectVisualExecutor:
     """Explicit injectable executor, disabled by default. No registry monkeypatch or scheduler."""
-    def __init__(self,settings,credential_supplier=None,*,enabled=False,mock_transport=None):
+    def __init__(self,settings,credential_supplier=None,*,enabled=False,mock_transport=None,codex_submit=None,timeout_limit=None):
         self.settings=settings;self.credential_supplier=credential_supplier;self.enabled=enabled
         self.mock_transport=mock_transport
+        self.codex_submit=codex_submit
+        self.timeout_limit=timeout_limit
         if mock_transport is not None:
             import httpx
             if not isinstance(mock_transport,httpx.MockTransport):raise ValueError('only_mock_transport_may_be_injected')
 
     def check(self,approval):
         if not self.enabled or not self.settings.enabled:raise ValueError('visual_disabled')
-        if self.credential_supplier is None:raise ValueError('visual_credential_supplier_missing')
+        if approval.provider == 'codex':
+            if self.codex_submit is None or approval.authorization_source not in {'per_action','automatic_cached'}:
+                raise ValueError('codex_requires_individual_approval')
+        elif self.credential_supplier is None:raise ValueError('visual_credential_supplier_missing')
         if (self.settings.provider!=approval.provider or self.settings.model!=approval.model
             or self.settings.timeout_seconds!=approval.timeout_seconds or self.settings.max_output_tokens!=approval.max_output_tokens):
             raise ValueError('visual_configuration_changed')
@@ -244,7 +275,7 @@ class ProjectVisualExecutor:
         frozen=freeze_input(request,Path(artifact_root).parents[1],run,
             f'project:{approval.task_id}',approval.goal_revision,with_images=True)
         mapping=actual_map(frozen)
-        adapter=provider_for(approval.provider);body=build_payload(request,frozen,approval)
+        body=build_payload(request,frozen,approval)
         wire=encode(body);root=Path(artifact_root)
         if approval.request_sha256 and sha(wire)!=approval.request_sha256:raise ValueError("approved_request_body_changed")
         if root.is_symlink() or root.parent.is_symlink() or not root.resolve().is_relative_to(root.parents[1].resolve()):
@@ -255,15 +286,27 @@ class ProjectVisualExecutor:
         os.chmod(root/'attempt.json',0o600)
         telemetry={'client_submissions':0,'raw_response':'','usage':'unavailable','response_id':'unavailable',
             'actual_inputs':mapping,'request_body_sha256':sha(wire),'http_status':None,
-            'mode':'mock' if self.mock_transport is not None else 'https','success':False}
+            'mode':'codex_cli' if approval.provider == 'codex' else 'mock' if self.mock_transport is not None else 'https','success':False}
         key=None;started=time.monotonic()
+        timeout=min(approval.timeout_seconds,self.timeout_limit or approval.timeout_seconds)
         try:
+            if approval.provider == 'codex':
+                telemetry['phase']='single_transport_submission'
+                prompt = body['instructions'] + '\n\nEvidence JSON:\n' + body['input'][0]['content'][0]['text']
+                telemetry['client_submissions']=1
+                output = await asyncio.to_thread(self.codex_submit, prompt, frozen.images,
+                    body['text']['format']['schema'], timeout_seconds=timeout)
+                telemetry['phase']='observation_binding_validation'
+                normalized=normalize(frozen,output)
+                telemetry.update(success=True, phase='validated', model=approval.model)
+                return normalized,telemetry
+            adapter=provider_for(approval.provider)
             telemetry['phase']='credential_supply'
             key=self.credential_supplier()
             if not isinstance(key,str) or not 8<=len(key)<=4096 or any(c.isspace() for c in key):raise ValueError('invalid_visual_credential')
             telemetry['phase']='single_transport_submission'
-            response=await asyncio.wait_for(exchange_once(adapter.endpoint,wire,key,approval.timeout_seconds,telemetry,
-                mock_transport=self.mock_transport),approval.timeout_seconds)
+            response=await asyncio.wait_for(exchange_once(adapter.endpoint,wire,key,timeout,telemetry,
+                mock_transport=self.mock_transport),timeout)
             (root/'raw-before-parse.json').write_text(json.dumps(redact(response,key),ensure_ascii=False),encoding='utf-8')
             os.chmod(root/'raw-before-parse.json',0o600)
             telemetry['phase']='provider_response_validation'
@@ -279,7 +322,7 @@ class ProjectVisualExecutor:
             telemetry['error']=type(exc).__name__
             phase=telemetry['phase']
             code=('visual_credentials_unavailable' if phase=='credential_supply' else
-                'visual_provider_timeout' if type(exc).__name__ in {'TimeoutError','ReadTimeout','ConnectTimeout','WriteTimeout','PoolTimeout'} else
+                'visual_provider_timeout' if type(exc).__name__ in {'CodexTimeoutError','TimeoutError','ReadTimeout','ConnectTimeout','WriteTimeout','PoolTimeout'} else
                 'visual_provider_http_error' if telemetry.get('http_status') not in (None,200) else
                 'visual_provider_invalid_json' if type(exc).__name__=='JSONDecodeError' else
                 'visual_reference_or_structure_invalid' if phase=='observation_binding_validation' else
@@ -303,6 +346,8 @@ def run_claimed(research,row,*,executor=None):
         from shopping_agent.visual_decisions import analysis_stamp
         if visual.get('analysis')!=analysis_stamp(approval,goal):raise ValueError('visual_analysis_version_changed_or_unknown')
         entries(research,row['task_id'],approval.listing_id,approval.images)
+        if approval.authorization_source=='automatic_cached':
+            executor=research.visual_investigations.automatic_executor(approval.task_id,visual['source_study_id'])
         executor=executor or getattr(research,'visual_executor',None)
         if executor is None:raise ValueError('visual_executor_unavailable')
         request=CodexRequest.model_validate_json(row['request_json'])
@@ -329,11 +374,11 @@ def run_claimed(research,row,*,executor=None):
             conn.execute('UPDATE study_evidence_context SET context_json=? WHERE study_id=?',(json.dumps(ctx,ensure_ascii=False),row['id']))
     return True
 
-def attach_saved(research,request,goal):
+def attach_saved(research,request,goal,*,listing_limit=None):
     """Explicit manual consumption of fresh observations; never enqueues research."""
     from shopping_agent.visual_decisions import catalog
     bundles=[]
-    for listing in sorted(request.allowed_listing_ids):
+    for listing in list(sorted(request.allowed_listing_ids))[:listing_limit]:
         audit=catalog(research,request.task.id,listing)
         bundles.extend(audit['bundles'][:3])
     if not bundles:return request
@@ -350,11 +395,14 @@ def visual_refs(snapshot):
     refs={}
     for item in ctx.get('observations',[]):
         receipt=item.get('receipt',{})
+        transport_valid = (receipt.get('mode') == 'codex_cli' and receipt.get('http_status') is None
+                           if item.get('producer') == 'codex'
+                           else receipt.get('http_status') == 200 and receipt.get('mode') != 'codex_cli')
         if (item['task_id']!=ctx['task_id'] or item['goal_revision']!=ctx['goal_revision']
             or item['listing_id'] not in snapshot['allowed_listing_ids'] or item['image']['listing_id']!=item['listing_id']
             or item['producer_study_id']!=item['image']['study_id'] or item['independently_verified'] is not False
             or item['image']['run_id']!=(1<<60)+item['producer_study_id']
-            or receipt.get('success') is not True or receipt.get('http_status')!=200 or receipt.get('client_submissions')!=1
+            or receipt.get('success') is not True or not transport_valid or receipt.get('client_submissions')!=1
             or item['image'] not in receipt.get('actual_inputs',[]) or item['receipt_sha256']!=sha(encode(receipt))):
             raise ValueError('visual_observation_binding_mismatch')
         refs[item['id']]={'task_id':ctx['task_id'],'listing_id':item['listing_id'],'data':{'visual_observation':item}}

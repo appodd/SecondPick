@@ -1,6 +1,6 @@
 import { t, useLocale } from "../../i18n";
 import { useRef, useState } from "react";
-import { useSearchParams, Link } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { projectApi, type WindowMonitor } from "../../api/projectClient";
 import { monitorApi, monitorCoverageMessage, monitorErrorMessage, type Monitor } from "../../api/monitorClient";
@@ -14,13 +14,12 @@ import { SnapshotNotice, StatusBadge, StatusSnapshot, useExecutionStatus } from 
 import { monitorExecution, monitorScheduling, monitorTaskExecution } from "../../components/status/statusModel";
 import { useMonitorEvents } from "../monitor/MonitorWorkspace";
 import "./monitor-tasks.css";
-import { useEntryHref } from "./contextNavigation";
+import { windowResearchLabel } from "./WindowResearchSummary";
 
 
 function positiveId(value: string | null) { const id = value && /^[1-9]\d*$/.test(value) ? Number(value) : NaN; return Number.isSafeInteger(id) ? id : undefined; }
 export function Monitors({ id }: { id: number; action?: (fn: () => Promise<unknown>) => Promise<void>; busy?: boolean }) {
   useLocale();
-  const entry = useEntryHref(id);
 
   const [editing, setEditing] = useState<WindowMonitor>();
   const rowButtons = useRef(new Map<string, HTMLButtonElement>());
@@ -62,7 +61,9 @@ export function Monitors({ id }: { id: number; action?: (fn: () => Promise<unkno
       {query.isLoading || native.isLoading ? <p role="status">{t("正在读取真实任务…")}</p> : null}
       {query.error ? <p role="alert" className="sp-error">{t("工作区任务暂不可读取。")}{query.error.message}<button onClick={() => void query.refetch()}>{t("重试工作区任务")}</button></p> : null}
       {native.error ? <p role="alert" className="sp-error">{t("原有监控暂不可读取，任务列表可能不完整。")}<button onClick={() => void native.refetch()}>{t("重试原有监控")}</button></p> : null}
-      <div className="mt-task-list" aria-label={t("监控任务列表")}>{tasks.map(task => <StatusSnapshot key={task.id} {...snapshot(task)}>
+      <div className="mt-task-list" aria-label={t("监控任务列表")}>{tasks.map(task => {
+        const latest = task.window?.runs[0];
+        return <StatusSnapshot key={task.id} {...snapshot(task)}>
         <article className="mt-task-row" aria-label={t("监控任务 {0}", [task.name])}>
           <div className="mt-row-heading"><button className="mt-task-name" ref={node => { if (node) rowButtons.current.set(`detail:${task.id}`, node); }} onClick={() => detail(task)}>{task.name}</button><StatusBadge status={monitorScheduling(task.monitor)} live /></div>
           <p className="mt-keyword">{t("关键词：")}{task.monitor?.keyword ?? t("当前数据未提供")}</p>
@@ -71,11 +72,13 @@ export function Monitors({ id }: { id: number; action?: (fn: () => Promise<unkno
           {task.monitor && Object.keys(task.monitor.result).length ? <dl className="mt-outcome" aria-label={t("最近一次采集结果")}><div><dt>{t("本轮搜索记录")}</dt><dd>{task.monitor.result.search_cards?.imported ?? "—"}</dd></div><div><dt>{t("详情采集成功")}</dt><dd>{task.monitor.result.collection?.raw_saved ?? "—"}</dd></div><div><dt>{t("当时商品库")}</dt><dd>{task.monitor.result.candidate_pool_count ?? "—"}</dd></div></dl> : null}
           {task.monitor?.result.coverage && task.monitor.state !== "running" ? <p className="sp-muted">{monitorCoverageMessage(task.monitor)}</p> : null}
           {task.monitor?.error_code ? <p role="status" className="sp-muted">{monitorErrorMessage(task.monitor) ?? t("本轮未完成，请查看采集日志。")}</p> : null}
+          {latest?.research_summary ? <button type="button" onClick={() => update({ monitor: String(task.id), run: String(latest.id), logs: undefined, logRound: undefined })}>{windowResearchLabel(latest.research_summary.state)}</button> : null}
           <div className="mt-row-actions"><button onClick={() => detail(task)}>{t("查看详情")}</button><button ref={node => { if (node) rowButtons.current.set(`logs:${task.id}`, node); }} disabled={!task.monitor} onClick={() => logs(task)}>{t("查看采集日志")}</button><MonitorTaskActions task={task} projectId={id} compact /></div>
         </article>
-      </StatusSnapshot>)}</div>
+      </StatusSnapshot>;
+      })}</div>
       {query.isSuccess && native.isSuccess && !tasks.length ? <div className="mt-empty"><h3>{t("还没有监控任务")}</h3><p>{t("创建草案并确认后才启动采集。")}</p></div> : null}
-      <details className="mt-source-note"><summary>{t("数据状态与兼容入口")}</summary><StatusSnapshot {...summarySnapshot}><SnapshotNotice /></StatusSnapshot><p>{t("已入库商品的 Agent 研究独立继续。执行窗口和采集器轮次分别保存，不能混用编号。")}</p><Link to={entry(`/tasks/${id}?tab=monitor`)}>{t("查看原有范围管理与采集诊断 ↗")}</Link></details>
+      <details className="mt-source-note"><summary>{t("数据状态")}</summary><StatusSnapshot {...summarySnapshot}><SnapshotNotice /></StatusSnapshot><p>{t("已入库商品的 Agent 研究独立继续。执行窗口和采集器轮次分别保存，不能混用编号。")}</p></details>
     </Panel>
     {(logId ?? detailId) && !selected && query.isSuccess && native.isSuccess ? <Panel><p role="status">{t("该监控未在当前项目的已读取任务中找到。")}</p><button onClick={() => update({ monitor: undefined, logs: undefined, run: undefined, logRound: undefined })}>{t("返回任务列表")}</button></Panel> : null}
     {selected && !editing ? <StatusSnapshot {...snapshot(selected)}>{logId && selected.monitor ? <MonitorLogDetail task={selected} selectedRun={runId}

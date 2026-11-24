@@ -15,14 +15,12 @@
 .ux2-products .ux2-browser-meta{margin:8px 0}
 
 /* A single disclosure marker and text indent at each respective content edge. */
-.sp-overview .sp-overview-more>summary,.sp-overview .sp-overview-disclosure>summary,:is(.sp-research-secondary,.sp-disclosure)>summary{display:flex;align-items:baseline;gap:8px;list-style:none;width:auto;margin:0;cursor:pointer;color:#526583;font-size:12px}
-.sp-overview .sp-overview-more>summary::-webkit-details-marker,.sp-overview .sp-overview-disclosure>summary::-webkit-details-marker,:is(.sp-research-secondary,.sp-disclosure)>summary::-webkit-details-marker{display:none}
-.sp-overview .sp-overview-more>summary::before,.sp-overview .sp-overview-disclosure>summary::before,:is(.sp-research-secondary,.sp-disclosure)>summary::before{content:'›';display:inline-block;width:12px;flex:0 0 12px;font-size:16px;line-height:1;transform-origin:center}
-.sp-overview details[open].sp-overview-more>summary::before,.sp-overview details[open].sp-overview-disclosure>summary::before,details[open]:is(.sp-research-secondary,.sp-disclosure)>summary::before{transform:rotate(90deg)}
-.sp-overview .sp-overview-more>summary{padding:16px 23px}
-.sp-overview .sp-overview-more>.sp-overview-runtime{padding-inline:23px}
+.sp-overview .sp-overview-disclosure>summary,:is(.sp-research-secondary,.sp-disclosure)>summary{display:flex;align-items:baseline;gap:8px;list-style:none;width:auto;margin:0;cursor:pointer;color:#526583;font-size:12px}
+.sp-overview .sp-overview-disclosure>summary::-webkit-details-marker,:is(.sp-research-secondary,.sp-disclosure)>summary::-webkit-details-marker{display:none}
+.sp-overview .sp-overview-disclosure>summary::before,:is(.sp-research-secondary,.sp-disclosure)>summary::before{content:'›';display:inline-block;width:12px;flex:0 0 12px;font-size:16px;line-height:1;transform-origin:center}
+.sp-overview details[open].sp-overview-disclosure>summary::before,details[open]:is(.sp-research-secondary,.sp-disclosure)>summary::before{transform:rotate(90deg)}
 .sp-overview .sp-overview-disclosure>summary{padding:0}
-.sp-overview .sp-overview-more>summary>span{margin-left:0}
+.sp-overview .sp-overview-candidate > .sp-overview-disclosure > summary { padding-block: 8px; }
 
 .sp-main :is(.sp-research-secondary,.sp-disclosure){margin:12px 0;padding:0;border:1px solid var(--sp-card-border);border-radius:var(--sp-card-radius);background:var(--sp-card-background);color:var(--sp-muted);font-size:12px}
 .sp-main :is(.sp-research-secondary,.sp-disclosure)>summary{padding:16px 23px}
@@ -43,7 +41,7 @@
 .sp-shell .mt-controls .mt-restart-action:not(:disabled){color:#315dfa;border-color:#b9cbff;background:#f8faff;font-weight:600}
 .sp-shell .mt-controls .mt-restart-action:not(:disabled):hover{background:#eef3ff;border-color:#819ff9}
 .sp-heading .sp-actions>.sp-primary{min-height:38px;padding:8px 14px;font-size:13px}
-@media(max-width:600px){.sp-view-switch{max-width:100%}.sp-overview .sp-overview-more>summary{flex-wrap:wrap}.sp-overview .sp-overview-more>summary>span{margin:0 0 0 20px}}
+@media(max-width:600px){.sp-view-switch{max-width:100%}}
 
 /* Shared header, navigation and disclosure conventions. */
 .sp-shell .sp-heading .sp-page-description{font-size:13px;line-height:1.7;color:var(--sp-muted);margin:6px 0 0}
@@ -57,8 +55,6 @@
 .ux2-products .ux2-field-picker{flex:0 0 100px;min-width:100px;margin-left:auto}
 .ux2-products .ux2-field-picker>summary{display:flex;align-items:center;justify-content:center;white-space:nowrap;width:100%}
 .sp-main .sp-disclosure>label{display:flex;align-items:center;gap:8px;margin:14px 23px}
-.ux2-shortlist .ux2-list-context{padding:20px 24px}
-.ux2-shortlist .ux2-list-context h2{font-size:16px;margin:0 0 8px}
 .ux2-shortlist .ux2-origin-tags .ux2-tag:not(.ux2-tag-warn){color:#405678;background:#edf2f8;border:1px solid #dce4ef;font-size:11px}
 .ux2-shortlist .ux2-candidate-title small{display:table;color:#405678;background:#f0f4f8;border:1px solid #dfe6ef;border-radius:5px;font-size:11px;font-weight:500;padding:1px 6px;margin-bottom:6px}
 @media(max-width:768px){.sp-project-nav-section{display:contents}.sp-nav-subheading{display:none}}

@@ -16,6 +16,7 @@ export function ProjectCreator({
   useLocale();
   const [requestKey] = useState(() => crypto.randomUUID());
   const [draft, setDraft] = useState<ProjectDraft>(emptyDraft);
+  const [autoDetail, setAutoDetail] = useState(true);
   const [busy, setBusy] = useState(false);
   const [parsing, setParsing] = useState(false);
   const inFlight = useRef(false);
@@ -71,7 +72,7 @@ export function ProjectCreator({
     setBusy(true);
     setError("");
     try {
-      const project = await projectApi.create(draft, requestKey);
+      const project = await projectApi.create(draft, requestKey, autoDetail);
       if (!mounted.current) return;
       await created(project.id, monitor, draft.title, draft.goal);
     } catch (e) {
@@ -152,6 +153,10 @@ export function ProjectCreator({
           }
         />
         {t("授权自动批次研究（调用已配置 AI；最长等待10分钟后可进行有限样本研究）")}</label>
+      <label className="sp-check">
+        <input type="checkbox" checked={autoDetail} disabled={busy} onChange={e => setAutoDetail(e.target.checked)} />
+        {t("允许 Agent 在文字研究后自动访问闲鱼，补充重点商品的公开详情")}
+      </label>
       {error ? (
         <p className="sp-error" role="alert">
           {uiText(error)}

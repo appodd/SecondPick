@@ -22,7 +22,8 @@ it("fills structured fields while preserving the submitted goal and user-owned r
   expect(screen.getByLabelText("选购目标")).toHaveValue("选一台 MacBook");
   expect(screen.getByLabelText("预算上限（元）")).toHaveValue(6000);
   expect(screen.getByLabelText("首轮初步样本门槛")).toHaveValue(45);
-  expect(screen.getByRole("checkbox", { name: /授权自动批次研究/ })).not.toBeChecked();
+  expect(screen.getByRole("checkbox", { name: /授权自动批次研究/ })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: /自动访问闲鱼/ })).toBeChecked();
   expect(screen.getByLabelText("已整理的选购条件")).toHaveTextContent("16GB 内存");
   expect(projectApi.create).not.toHaveBeenCalled();
 });
@@ -41,7 +42,7 @@ it("keeps every field edited during a request, including values changed back", a
   expect(screen.getByLabelText("项目名称")).toHaveValue("我的名称");
   expect(screen.getByLabelText("硬条件（每行一项）")).toHaveValue("32GB");
   expect(screen.getByLabelText("软偏好（每行一项）")).toHaveValue("");
-  expect(screen.getByRole("checkbox", { name: /授权自动批次研究/ })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: /授权自动批次研究/ })).not.toBeChecked();
   expect(screen.getByText(/已填入未改动的字段/)).toBeVisible();
 });
 
@@ -98,6 +99,22 @@ it("does not reopen monitor configuration after closing a pending project creati
   unmount();
   await act(async () => resolve({ id: 21 }));
   expect(created).not.toHaveBeenCalled();
+});
+
+it.each([true, false])("submits the automatic research and detail choices with the project (%s)", async enabled => {
+  vi.mocked(projectApi.create).mockResolvedValue({ id: 21 });
+  show();
+  fireEvent.change(screen.getByLabelText("项目名称"), { target: { value: "我的项目" } });
+  const checkbox = screen.getByRole("checkbox", { name: /自动访问闲鱼/ });
+  const research = screen.getByRole("checkbox", { name: /授权自动批次研究/ });
+  expect(checkbox).toBeChecked();
+  expect(research).toBeChecked();
+  if (!enabled) {
+    fireEvent.click(checkbox);
+    fireEvent.click(research);
+  }
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "仅创建项目" })));
+  expect(projectApi.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ auto_research: enabled }), expect.any(String), enabled);
 });
 
 it("reuses feedback for monitor drafts without overwriting intervening rule edits", async () => {

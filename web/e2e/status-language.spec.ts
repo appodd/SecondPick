@@ -25,7 +25,7 @@ test("research statistics show three distinct product counts and disclose covera
   const writes: string[] = [];
   page.on("request", request => { if (request.method() !== "GET") writes.push(request.url()); });
   await page.goto("/projects/10?view=research");
-  await page.getByText("研究状态、覆盖与自动研究设置",{exact:true}).click();
+  await page.getByRole("button",{name:"研究覆盖与选样",exact:true}).click();
   const metrics = page.getByLabel("核心研究统计");
   await expect(metrics.locator(":scope > div")).toHaveCount(3);
   await expect(metrics).toHaveText("17已逐项分析16已安排研究1等待安排");
@@ -50,9 +50,12 @@ test('research uses unified Agent context and monitor requests remain unexecuted
   await researchFixture(page,{state:'completed'});const writes:string[]=[];page.on('request',r=>{if(r.method()!=='GET')writes.push(r.url())});
   await page.goto('/projects/10?view=research');const commands=page.getByLabel('研究操作',{exact:true});
   await expect(page.getByRole('textbox',{name:'给 Agent 的指令'})).toHaveCount(0);
-  await expect(page.getByRole('button',{name:'暂停研究调度',exact:true})).toBeVisible();
+  await commands.getByRole('button',{name:'研究设置',exact:true}).click();
+  await expect(page.getByRole('dialog').getByRole('button',{name:'暂停研究调度',exact:true})).toBeVisible();
+  await page.keyboard.press('Escape');
   expect(await commands.evaluate(node=>!!(node.compareDocumentPosition(document.getElementById('research-run-501')!)&Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
-  await commands.getByRole('button',{name:'深入调查',exact:true}).click();const agent=page.getByRole('complementary',{name:'SecondPick Agent 对话栏'});
+  await commands.getByText('手动研究',{exact:true}).click();
+  await commands.getByRole('button',{name:'指定商品或问题',exact:true}).click();const agent=page.getByRole('complementary',{name:'SecondPick Agent 对话栏'});
   await expect(agent.getByRole('log',{name:'项目对话'})).toBeVisible();await expect(agent.getByRole('textbox',{name:'给 Agent 的指令'})).toHaveValue(/深入调查/);
   await agent.getByRole('textbox',{name:'给 Agent 的指令'}).fill('新建 Intel 长期监控');await agent.getByRole('button',{name:'发送',exact:true}).click();
   await expect(page.getByLabel('调整哪项监控')).toBeVisible();expect(writes).toEqual([]);
@@ -61,14 +64,13 @@ test('research uses unified Agent context and monitor requests remain unexecuted
 test("automatic research enabled and an existing report never imply a running task", async ({ page }, info) => {
   await researchFixture(page);
   await page.goto("/projects/10?view=research");
-  await page.getByText("研究状态、覆盖与自动研究设置",{exact:true}).click();
-  await expect(page.getByText("自动研究已启用", { exact: true })).toHaveAttribute("data-kind", "ready");
-  await expect(page.getByText("本项目研究当前空闲", { exact: true })).toHaveAttribute("data-kind", "waiting");
+  const status = page.locator(".sp-research-today .sp-execution-heading");
+  await expect(status.getByText("自动研究已启用", { exact: true })).toHaveAttribute("data-kind", "ready");
+  await expect(status.getByText("本项目研究当前空闲", { exact: true })).toHaveAttribute("data-kind", "waiting");
   await expect(page.locator('[data-kind="running"]')).toHaveCount(0);
   await expect(page.getByRole("progressbar")).toHaveCount(0);
   await page.goto("/projects/10");
-  await page.locator("summary").filter({hasText:"运行详情"}).click();
-  await expect(page.getByText("本项目研究当前空闲", { exact: true })).toBeVisible();
+  await expect(page.getByText("运行详情", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "你的选购判断" })).toBeVisible();
   await page.screenshot({ path: info.outputPath("research-idle.png"), fullPage: true });
 });
@@ -76,10 +78,11 @@ test("automatic research enabled and an existing report never imply a running ta
 test("a paused scheduler and an executing AgentRun are presented independently", async ({ page }, info) => {
   await researchFixture(page, { paused: 1, state: "running", underAI: 2 });
   await page.goto("/projects/10?view=research");
-  await page.getByText("研究状态、覆盖与自动研究设置",{exact:true}).click();
-  await expect(page.getByText("研究调度已暂停", { exact: true })).toHaveAttribute("data-kind", "paused");
+  await expect(page.locator('.sp-research-today').getByText("研究调度已暂停", { exact: true })).toBeVisible();
   await expect(page.locator('.sp-execution [data-kind="running"]')).toHaveText("研究正在执行");
-  await expect(page.getByRole("button", { name: "恢复研究调度" })).toBeVisible();
+  await page.getByRole("button", { name: "研究设置", exact: true }).click();
+  await expect(page.getByRole("dialog").getByRole("button", { name: "恢复研究调度" })).toBeVisible();
+  await page.keyboard.press("Escape");
   await expect(page.getByRole("progressbar")).toHaveCount(0);
   await page.emulateMedia({ reducedMotion: "reduce" });
   expect(await page.locator('.sp-execution [data-kind="running"] svg').evaluate(node => getComputedStyle(node).animationName)).toBe("none");
@@ -90,7 +93,6 @@ test("a paused scheduler and an executing AgentRun are presented independently",
 test("queued tasks and queued product coverage remain neutral", async ({ page }) => {
   await researchFixture(page, { state: "queued", underAI: 2 });
   await page.goto("/projects/10?view=research");
-  await page.getByText("研究状态、覆盖与自动研究设置",{exact:true}).click();
   await expect(page.getByText("等待研究任务执行", { exact: true })).toHaveAttribute("data-kind", "waiting");
   await expect(page.locator('[data-kind="running"]')).toHaveCount(0);
   await page.goto("/projects/10?view=products");
@@ -101,7 +103,6 @@ test("queued tasks and queued product coverage remain neutral", async ({ page })
 test("a failed refresh revokes cached running badges immediately", async ({ page }) => {
   const scenario = await researchFixture(page, { state: "running", underAI: 2 });
   await page.goto("/projects/10?view=research");
-  await page.getByText("研究状态、覆盖与自动研究设置",{exact:true}).click();
   await expect(page.locator('.sp-execution [data-kind="running"]')).toBeVisible();
   scenario.fail();
   // Other projects and monitor sources load independently; wait for this research source to fail.

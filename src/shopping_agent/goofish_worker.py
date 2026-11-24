@@ -21,6 +21,7 @@ if __package__:
     from .goofish_browser import CredentialError, monitor_cookies, protected_playwright, MAX_CREDENTIAL_BYTES
     from .goofish_browser import browser_compatibility_options, worker_browser_channel
     from .goofish_safety import CollectionSafety, CONTROL_ERRORS
+    from .goofish_screenshot import capture_viewport, save_viewport
 else:
     from image_capture_audit import ImageCaptureAudit
     from goofish_evidence import DetailEvidenceTap, retain_search_images
@@ -32,6 +33,7 @@ else:
     from goofish_browser import CredentialError, monitor_cookies, protected_playwright, MAX_CREDENTIAL_BYTES
     from goofish_browser import browser_compatibility_options, worker_browser_channel
     from goofish_safety import CollectionSafety, CONTROL_ERRORS
+    from goofish_screenshot import capture_viewport, save_viewport
 
 
 async def collect(root, directory, *, status=None):
@@ -61,6 +63,11 @@ async def collect(root, directory, *, status=None):
     outcome = {"error_code": None}
     failure_recorded = False
     logs = directory / "logs"
+    screenshot_status, screenshot = "not_captured", None
+
+    async def capture_suspected(page):
+        nonlocal screenshot_status, screenshot
+        screenshot_status, screenshot = await capture_viewport(page)
 
     def safety_stopped(event):
         outcome["error_code"] = event["error_code"]
@@ -81,7 +88,8 @@ async def collect(root, directory, *, status=None):
             status.update("collecting", event["error_code"], verification_state=event["verification_state"])
 
     safety = CollectionSafety(on_stop=safety_stopped,
-        on_pending=lambda: status.update("collecting", verification_state="SUSPECTED"))
+        on_pending=lambda: status.update("collecting", verification_state="SUSPECTED"),
+        on_suspected=capture_suspected)
 
     def control_failure(code, *, business_code=None, widget=None):
         # Latch before finally/dispatcher cleanup, so cleanup errors cannot
@@ -207,6 +215,14 @@ async def collect(root, directory, *, status=None):
             stop_event = {"round_id": job["round_id"], **safety.event}
             stop_event["requests_denied_after_latch"] = safety.requests_denied_after_latch
             stop_event["request_denials"] = safety.request_denial_summary()
+            if safety.trigger_page is not None:
+                if screenshot is not None:
+                    try:
+                        save_viewport(logs, job["round_id"], screenshot)
+                        screenshot_status = "saved"
+                    except (OSError, ValueError):
+                        screenshot_status = "write_failed"
+                stop_event["viewport_screenshot"] = screenshot_status
             event_path = logs / f"safety-stop-{job['round_id']}-{safety.error_code}.json"
             pending = event_path.with_suffix(".tmp")
             try:

@@ -10,7 +10,7 @@ export function projectReturn(project: number, value: string | null, depth = 0, 
   if (url.origin !== "https://secondpick.local" || url.pathname !== `/projects/${project}` || !Object.hasOwn(sourceViews, view) || (!allowMarket && view === "products" && url.searchParams.get("display") === "market")) return fallback;
   // Copy only page presentation state, never an unrelated command or drawer parameter.
   const params = new URLSearchParams({ view });
-  for (const key of ["display", "q", "state", "sort", "match", "ai", "candidate", "page", "fields", "compare", ...(allowMarket ? ["marketFor", "market_model", "market_chip", "market_memory", "market_storage", "market_screen", "market_year", "monitor", "logs", "run", "logRound"] : [])]) {
+  for (const key of ["display", "q", "state", "sort", "match", "ai", "candidate", "page", "fields", "columns", "compare", ...(allowMarket ? ["marketFor", "market_view", "market_group", "market_layer", "market_model", "market_chip", "market_memory", "market_storage", "market_screen", "market_year", "monitor", "logs", "run", "logRound"] : [])]) {
     const item = url.searchParams.get(key);
     if (item !== null) params.set(key, item);
   }

@@ -51,13 +51,13 @@ class ProjectRequests:
 
 PROJECT_TABLES = (
     'projects', 'project_requests', 'versions', 'studies', 'reports', 'findings',
-    'favorites', 'read_cursors', 'finding_reads', 'windows', 'window_requests',
+    'favorites', 'read_cursors', 'finding_reads', 'windows', 'window_requests', 'window_research',
     'project_goal_revisions', 'study_goal_bindings',
 )
 SOURCE_TABLES = (
     'candidate_check_suggestions', 'candidate_checks', 'candidate_statements',
     'comparison_snapshots', 'history_reviews', 'research_assessments', 'requirement_standards',
-    'project_investigations', 'browser_jobs', 'action_requests', 'operation_events',
+    'project_automatic_detail', 'project_investigations', 'browser_jobs', 'action_requests', 'operation_events',
     'operations', 'conversation_messages', 'monitor_diagnostic_events',
     'monitor_import_records', 'monitor_stream_checkpoints', 'monitor_price_observations',
     'monitors', 'saved_reports', 'task_preference_revisions', 'task_runs',

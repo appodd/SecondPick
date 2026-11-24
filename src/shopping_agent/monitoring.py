@@ -8,7 +8,7 @@ import threading
 import sqlite3
 import uuid
 
-from shopping_agent.db import connect, initialize
+from shopping_agent.db import connect, initialize, is_database_busy
 from shopping_agent.monitor_engine import EngineError, interrupted_verification
 from shopping_agent.browser.auth_guard import COLLECTION_GUARD_REASONS, is_locked, require_manual
 
@@ -197,11 +197,6 @@ class MonitorStore:
             conn.execute("DELETE FROM monitor_inflight_rounds")
 
 
-def _database_busy(exc):
-    code = getattr(exc, "sqlite_errorcode", None)
-    return (isinstance(code, int) and code & 255 in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}) or str(exc).lower() in {"database is locked", "database table is locked"}
-
-
 class MonitorCoordinator:
     def __init__(self, store, engine, *, poll_interval=.5):
         self.store, self.engine = store, engine
@@ -221,7 +216,7 @@ class MonitorCoordinator:
             try:
                 monitor = self.store.claim_due()
             except sqlite3.OperationalError as exc:
-                if not _database_busy(exc):
+                if not is_database_busy(exc):
                     raise
                 self.closed.wait(self.poll_interval)
                 continue
@@ -271,7 +266,7 @@ class MonitorCoordinator:
                         pass
                     break
                 except sqlite3.OperationalError as exc:
-                    if not _database_busy(exc):
+                    if not is_database_busy(exc):
                         raise
                     # Retry settlement, never rerun the platform round. Retain
                     # service ownership until this accounting is durable.

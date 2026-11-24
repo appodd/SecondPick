@@ -22,7 +22,7 @@ Historical research materials are optional references, consulted only for a spec
 ## Operation and evidence boundaries
 
 - Follow the [README](README.md), [user guide](docs/user-guide.md), and [Agent templates](docs/agent-prompts.md) when deploying or operating an existing installation.
-- Basic collection needs no Codex CLI. Internal text research uses Codex CLI and authentication; project automatic research requires separate authorization and is off by default. Vision is optional. External Agent access does not configure or authorize internal research.
+- Basic collection needs no Codex CLI. Internal text research uses Codex CLI and authentication. The new-project form selects automatic research by default and allows users to clear it. API clients still need project authorization before enabling it. Vision is optional. External Agent access does not configure or authorize internal research.
 - Do not overwrite runtime configuration or data, start duplicate instances against one database, or silently expand collection/research scope. Users perform account login themselves.
 - Never commit or publish credentials, cookies, browser profiles, local configuration, databases, logs, personal information, or real account screenshots. See [privacy](docs/PRIVACY.md) and [account risks](docs/account-risk.md).
 - Keep saved seller claims, AI observations and independent verification distinct. Do not present placeholder platform adapters or synthetic demos as validated integrations or real purchase evidence.

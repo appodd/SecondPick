@@ -5,7 +5,7 @@ import { ArrowRight, Bookmark, Check, Columns3, Sparkles, X } from "lucide-react
 import { useGoalContinuity } from "./GoalContinuity";
 import { marketHref } from "../market/marketAnalysis";
 import { useContextHref } from "./contextNavigation";
-import { projectApi, type ProjectOverview } from "../../api/projectClient";
+import { projectApi, type ProjectOverview, type Report } from "../../api/projectClient";
 import { Panel, price, date, ProductThumbnail } from "./projectUi";
 import { useProjectAgent } from "./ProjectAgent";
 import { comparisonIds, comparisonLimit, decisionCandidates, type DecisionCandidate } from "./candidateDecision";
@@ -15,6 +15,7 @@ import { ConditionJudgments } from "../conversation/ConditionJudgments";
 import { MarketReferenceSummary } from "../market/MarketReferenceSummary";
 import { VisualSummary } from "../inspector/VisualSummary";
 import { evidenceText } from "../inspector/evidencePresentation";
+import { FullResearchReport } from "./FullResearchReport";
 import "./shopping-workbench.css";
 
 export function Shortlist({data,select,openImageEvidence,action}:{data:ProjectOverview;select:(id:number)=>void;
@@ -25,7 +26,8 @@ export function Shortlist({data,select,openImageEvidence,action}:{data:ProjectOv
   const decisions=useMemo(()=>decisionCandidates(data,sourceReady),[data,sourceReady]);
   const compare=comparisonIds(params.get('compare'),data), selected=compare.map(id=>decisions.get(id)!);
   const source=['report','saved'].includes(params.get('collection')??'')?params.get('collection')!:'all';
-  const rawNominations=reportCandidateIds(data.report), nominated=rawNominations??[];
+  const report = data.report;
+  const rawNominations=reportCandidateIds(report), nominated=rawNominations??[];
   const nominatedAvailable=nominated.filter(id=>decisions.has(id));
   const saved=data.favorites.filter(id=>decisions.has(id));
   const ids=[...new Set([...nominatedAvailable,...saved])];
@@ -34,6 +36,14 @@ export function Shortlist({data,select,openImageEvidence,action}:{data:ProjectOv
   const reportChanged=!!data.report&&(data.report.evidence_current===false||data.goal_context?.report_current===false||data.report.goal_revision!==undefined&&data.goal_context?.current_revision!==undefined&&data.report.goal_revision!==data.goal_context.current_revision);
   const comparison=useRef<HTMLElement>(null),lock=useRef(false);
   const [saving,setSaving]=useState<number>();
+  const [reading, setReading] = useState<Report | null>(null);
+  const openReport = () => { if (report) setReading({ ...report }); };
+  const unavailableNominations = nominated.length - nominatedAvailable.length;
+  const emptyTitle = source === "saved" ? t("还没有收藏商品")
+    : !report ? t(source === "report" ? "尚未生成研究报告" : "先留下几件值得比较的商品")
+    : rawNominations === null ? t("报告候选名单暂不可读取")
+    : unavailableNominations ? t("暂无可查看的报告候选")
+    : t("报告 #{0} 未列出候选", [report.id]);
   function update(values:Record<string,string|undefined>){const next=new URLSearchParams(params);for(const [k,v] of Object.entries(values))if(v===undefined)next.delete(k);else next.set(k,v);setParams(next,{replace:true})}
   function setCompare(ids:number[]){update({compare:ids.length?ids.join(','):undefined})}
   function toggle(id:number){setCompare(compare.includes(id)?compare.filter(n=>n!==id):compare.length<comparisonLimit?[...compare,id]:compare)}
@@ -45,15 +55,20 @@ export function Shortlist({data,select,openImageEvidence,action}:{data:ProjectOv
   function basis(item:DecisionCandidate){return t(item.basis==='current'?'当前目标下的逐项判断':item.basis==='report'?'报告当时的判断 · 适用性需核对':'暂无可用逐项判断')}
   function reason(item:DecisionCandidate){return evidenceText(item.assessment?.summary) ? item.reason : t(item.reason)}
   return <div className="ux2-shortlist">
-    <section className={`ux2-list-context${reportStale?' is-stale':''}`} aria-label={t("候选来源与新鲜度")}>
-      <div><h2>{t("候选来源")}</h2><p>{data.report?t("报告 #{0} · {1} · {2} 件报告候选", [data.report.id, date(data.report.created_at), nominatedAvailable.length]):t("尚无报告候选")} · {saved.length} {" "}{t("件收藏")}</p></div>
-      <div className="ux2-context-note">{data.policy.paused?<span className="ux2-tag ux2-tag-warn">{t("研究已暂停")}</span>:null}<p role={reportStale?'status':undefined}>{reportStale?reportChanged?t("推荐来自历史报告，目标或证据已变化，需重新核对。"):t("报告的目标或证据版本暂无法确认，适用性待确认。"):t("推荐基于报告当时的样本，不是全库最新排名。")}{data.pending>0?t(" 另有 {0} 件当前信息未纳入报告。", [data.pending]):''}</p></div>
-    </section>
+    <div className="ux2-shortlist-header">
     <div className="ux2-collection-tabs" role="group" aria-label={t("候选来源筛选")}>{[['all',t("全部"),ids.length],['report',t("报告候选"),nominatedAvailable.length],['saved',t("我的收藏"),saved.length]].map(([key,text,count])=><button key={key} aria-pressed={source===key} onClick={()=>update({collection:String(key)})}>{text}<span>{count}</span></button>)}</div>
-    {rawNominations===null?<p className="sp-error" role="status">{t("报告候选名单暂不可读取，收藏仍保留。请查看原报告。")}</p>:null}
-    {nominated.length>nominatedAvailable.length?<p className="sp-muted">{t("报告中另有")}{" "}{nominated.length-nominatedAvailable.length} {" "}{t("件商品资料暂不可读取，未加入比较。")}</p>:null}
-    {[...new Set(data.favorites)].length>saved.length?<p className="sp-muted">{t("部分收藏商品的资料暂不可读取，收藏记录仍保留。")}</p>:null}
-    <div className="ux2-decision-cards">
+    {source === "report" && report && nominatedAvailable.length > 0 && <div className="ux2-report-source">
+      <span>{t("来自报告 #{0} · {1}", [report.id, date(report.created_at)])}</span>
+      <button onClick={openReport}>{t("查看报告 →")}</button>
+    </div>}
+    {source !== "saved" && reportStale && nominatedAvailable.length > 0 && <p className="ux2-report-notice" role="status">
+      {t(reportChanged ? "推荐来自历史报告，目标或证据已变化，需重新核对。" : "报告的目标或证据版本暂无法确认，适用性待确认。")}
+    </p>}
+    {source !== "saved" && visible.length > 0 && rawNominations === null && <p className="ux2-report-notice" role="status">{t("报告候选名单暂不可读取，收藏仍保留。请查看原报告。")}</p>}
+    {source !== "saved" && unavailableNominations > 0 && <p className="ux2-report-notice" role="status">{t("报告中有 {0} 件商品资料暂不可读取。", [unavailableNominations])}</p>}
+    {source !== "report" && [...new Set(data.favorites)].length > saved.length && <p className="ux2-report-notice" role="status">{t("部分收藏商品的资料暂不可读取，收藏记录仍保留。")}</p>}
+    </div>
+    {visible.length > 0 && <div className="ux2-decision-cards">
       {visible.map(item=><article className={`ux2-decision-card${compare.includes(item.card.listing_id)?' is-selected':''}`} key={item.card.listing_id}>
         <div className="ux2-card-top">{badges(item)}<label className="ux2-pick"><input type="checkbox" aria-label={t("对比 {0}", [item.card.title])} checked={compare.includes(item.card.listing_id)} disabled={!compare.includes(item.card.listing_id)&&compare.length>=comparisonLimit} onChange={()=>toggle(item.card.listing_id)}/>{compare.includes(item.card.listing_id)?t("已选比较"):t("加入比较")}</label></div>
         <div className="ux2-candidate-identity"><button className="ux2-candidate-title" onClick={()=>select(item.card.listing_id)} title={item.card.title}><ProductThumbnail card={item.card}/><span><small>{t("商品 #")}{item.card.listing_id}</small><strong>{item.card.title}</strong></span></button><div className="ux2-candidate-price"><b>{price(item.card)}</b><small>{t("已保存挂牌价")}</small></div></div>
@@ -64,8 +79,15 @@ export function Shortlist({data,select,openImageEvidence,action}:{data:ProjectOv
         <div className="ux2-card-footer"><button onClick={()=>select(item.card.listing_id)}>{t("查看商品与证据")}{" "}<ArrowRight size={14}/></button><button onClick={()=>ask(item)}>{t("准备追问")}</button><button aria-label={t("{0}商品 #{1}", [item.saved?t('取消收藏'):t('收藏'), item.card.listing_id])} disabled={saving!==undefined} onClick={()=>void favorite(item)}><Bookmark size={14} fill={item.saved?'currentColor':'none'}/>{saving===item.card.listing_id?t("保存中…"):item.saved?t("已收藏"):t("收藏")}</button></div>
         <details className="sp-copy-help"><summary>{t("完整判断与来源")}</summary><p>{t("AI 判断不是独立核验；每条依据的来源见下方。")}{item.basis==='report'?t("以下保留报告当时的判断。"):''}</p>{item.assessment?<ConditionJudgments assessment={item.assessment} criteria={item.criteria}/>:null}<MarketReferenceSummary reference={data.market?.references[String(item.card.listing_id)]} select={select} compact/><Link to={contextual(marketHref(data.project.id,item.card.listing_id))}>{t("查看行情参考 →")}</Link><button onClick={()=>openImageEvidence(item.card.listing_id)}>{t("查看逐图证据")}</button></details>
       </article>)}
-    </div>
-    {!visible.length?<Panel className="ux2-shortlist-empty"><Bookmark size={28}/><h2>{source==='saved'?t("还没有收藏商品"):source==='report'?t("暂无可查看的报告候选"):t("先留下几件值得比较的商品")}</h2><p>{source==='report'?t("完成研究后，报告提及的候选会出现在这里。"):t("在全部商品中收藏感兴趣的商品，或等待研究形成候选。收藏不代表 AI 推荐。")}</p><Link to={contextual(`/projects/${data.project.id}?view=products`)}>{t("浏览全部商品 →")}</Link></Panel>:null}
+    </div>}
+    {!visible.length && <Panel className="ux2-shortlist-empty">
+      <Bookmark size={28} aria-hidden="true"/>
+      <h2>{emptyTitle}</h2>
+      <div className="ux2-empty-actions">
+        <Link to={contextual(`/projects/${data.project.id}?view=products`)}>{t("浏览全部商品 →")}</Link>
+        {source !== "saved" && report && <button onClick={openReport}>{t("查看报告 →")}</button>}
+      </div>
+    </Panel>}
     {compare.length ? <section className="ux2-comparison" ref={comparison} aria-label={t("候选结构化比较")}>
       <div className="sp-between"><div><p className="sp-eyebrow">{t("相同维度，看清取舍")}</p><h2>{t("并排比较")}{compare.length?t(" · {0} 件", [compare.length]):''}</h2></div>{compare.length?<button onClick={()=>setCompare([])}>{t("清空选择")}</button>:null}</div>
       {compare.length>comparisonLimit?<p className="sp-error" role="alert">{t("最多并排比较")}{" "}{comparisonLimit} {" "}{t("件，请先移出部分商品。")}</p>:null}
@@ -84,5 +106,6 @@ export function Shortlist({data,select,openImageEvidence,action}:{data:ProjectOv
       </tbody></table></div></>:null}
     </section> : null}
     {compare.length ? <div className="ux2-comparison-tray" aria-label={t("已选比较商品")}><div><Columns3 size={19}/><strong>{compare.length?t("已选 {0} / {1} 件", [compare.length, comparisonLimit]):t("选择商品，比较取舍")}</strong><span>{t("只比较，不改变收藏或排序")}</span></div>{selected.length?<div className="ux2-selected-chips">{selected.map(i=><button key={i.card.listing_id} onClick={()=>toggle(i.card.listing_id)} title={i.card.title}>#{i.card.listing_id}<X size={12}/></button>)}</div>:null}<div className="sp-actions"><button disabled={!compare.length||compare.length>comparisonLimit} onClick={()=>comparison.current?.scrollIntoView({block:'start',behavior:'smooth'})}>{t("查看比较")}{" "}<Check size={14}/></button><button className="sp-primary" disabled={compare.length<2||compare.length>comparisonLimit} onClick={aiCompare}><Sparkles size={14}/> {" "}{t("向 Agent 提问")}</button></div></div> : null}
+    {reading && <FullResearchReport report={reading} studies={data.studies} latest={report} close={() => setReading(null)} readLatest={openReport}/>}
   </div>;
 }

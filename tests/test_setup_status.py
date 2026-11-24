@@ -41,6 +41,7 @@ def test_codex_check_separates_installation_and_authentication(monkeypatch) -> N
                 "text": True,
                 "timeout": 2,
                 "shell": False,
+                "cwd": None,
             },
         )
     ]
@@ -63,6 +64,21 @@ def test_codex_check_redacts_failed_authentication_output(monkeypatch) -> None:
     assert result.auth_available is False
     assert result.detail == "authentication required"
     assert "secret" not in result.model_dump_json()
+
+
+def test_codex_check_uses_the_configured_cli_without_trying_the_default(monkeypatch, tmp_path) -> None:
+    custom_cli = str(tmp_path / "custom-codex.exe")
+    lookups = []
+
+    def which(command):
+        lookups.append(command)
+        return None
+
+    monkeypatch.setattr("shopping_agent.setup_status.shutil.which", which)
+    result = check_codex_availability(codex_bin=custom_cli)
+
+    assert not result.cli_available
+    assert lookups == [custom_cli]
 
 
 def test_codex_check_reports_missing_cli_without_starting_a_process(monkeypatch) -> None:
@@ -109,7 +125,7 @@ def test_setup_status_does_not_claim_xianyu_auth_from_profile_directory(
     (profile / "Preferences").write_text("{}", encoding="utf-8")
     monkeypatch.setattr(
         "shopping_agent.setup_status.check_codex_availability",
-        lambda: CodexStatus(
+        lambda **_: CodexStatus(
             cli_available=True,
             auth_available=True,
             detail="authenticated",
@@ -140,7 +156,7 @@ def test_setup_status_requires_nonempty_profile_directory(
         profile.write_text("not a directory", encoding="utf-8")
     monkeypatch.setattr(
         "shopping_agent.setup_status.check_codex_availability",
-        lambda: CodexStatus(
+        lambda **_: CodexStatus(
             cli_available=True,
             auth_available=True,
             detail="authenticated",
@@ -166,7 +182,7 @@ def test_setup_status_default_check_is_browser_free(tmp_path: Path, monkeypatch)
     monkeypatch.setattr("shopping_agent.setup_status.run_doctor", fake_run_doctor)
     monkeypatch.setattr(
         "shopping_agent.setup_status.check_codex_availability",
-        lambda: CodexStatus(
+        lambda **_: CodexStatus(
             cli_available=True,
             auth_available=True,
             detail="authenticated",

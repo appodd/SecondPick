@@ -9,6 +9,7 @@ import { price, ProductThumbnail } from "./projectUi";
 
 type Summary = ReturnType<typeof overviewReport>;
 type Research = NonNullable<NonNullable<NonNullable<Summary["study"]>["result"]>["research"]>;
+const INITIAL_PICK_COUNT = 4;
 
 export function OverviewPicks({ data, summary, historical, select, go }: {
   data: ProjectOverview; summary: Summary; historical: boolean;
@@ -25,14 +26,24 @@ export function OverviewPicks({ data, summary, historical, select, go }: {
   const featured = historical ? candidates : candidates.filter(item => item.emphasis !== "backup");
   const backups = historical ? [] : candidates.filter(item => item.emphasis === "backup");
   const lacksPrices = candidates.every(({ id }) => data.market?.references[String(id)]?.strict.count === 0);
-  const groups = [featured, backups].filter(group => group.length);
+  const featuredOnFirstPage = featured.slice(0, INITIAL_PICK_COUNT);
+  const backupsOnFirstPage = backups.slice(0, INITIAL_PICK_COUNT - featuredOnFirstPage.length);
+  const moreCount = candidates.length - featuredOnFirstPage.length - backupsOnFirstPage.length;
+  function renderCandidates(items: Summary["candidates"], className: string) {
+    return items.length ? <div className={className}>
+      {items.map(item => <Candidate key={item.id} item={item} criteria={criteria} data={data} select={select} historical={historical}/>)}
+    </div> : null;
+  }
 
   return <section className="sp-overview-picks" aria-label={t(historical ? "报告提及的候选" : "值得先看的商品")}>
     {historical && <h3>{t("报告提及的候选")}</h3>}
-    {groups.map(group => <div key={group === featured ? "featured" : "backup"}
-      className={group === featured ? "sp-decision-candidates" : "sp-decision-backups"}>
-      {group.map(item => <Candidate key={item.id} item={item} criteria={criteria} data={data} select={select} historical={historical}/>)}
-    </div>)}
+    {renderCandidates(featuredOnFirstPage, "sp-decision-candidates")}
+    {renderCandidates(backupsOnFirstPage, "sp-decision-backups")}
+    {moreCount > 0 && <details key={data.report?.id} className="sp-overview-disclosure">
+      <summary>{t("另外 {0} 件报告候选", [moreCount])}</summary>
+      {renderCandidates(featured.slice(featuredOnFirstPage.length), "sp-decision-candidates")}
+      {renderCandidates(backups.slice(backupsOnFirstPage.length), "sp-decision-backups")}
+    </details>}
     <p className="sp-decision-footnote">{t("所示价格为挂牌价。")} {t("报告中的候选，不代表已完成验货")}
       {lacksPrices && <> {t("当前缺少严格可比的挂牌样本，无法据此确定可靠的出价区间。")}</>}
     </p>
@@ -86,7 +97,9 @@ export function OverviewOtherPicks({ data, summary, select }: {
   if (!summary.ids) return null;
   const ids = summary.ids;
   const research = summary.study?.result?.research;
-  const others = research?.assessments.filter(item => !ids.includes(item.listing_id) && evidenceText(item.summary)) ?? [];
+  const others = research?.assessments.filter(item => !ids.includes(item.listing_id)
+    && evidenceText(item.summary)
+    && (item.conclusion !== "insufficient_evidence" || item.judgments.some(judgment => judgment.status === "CONFLICT"))) ?? [];
   if (!others.length) return null;
   return <section className="sp-overview-other-picks sp-panel">
     <h2>{t("其他候选与处理")}</h2>
@@ -97,8 +110,7 @@ export function OverviewOtherPicks({ data, summary, select }: {
       const conflict = item.judgments.find(value => value.status === "CONFLICT");
       const condition = research?.criteria.find(value => value.criterion_id === conflict?.criterion_id)?.description;
       const statedConflict = reason?.split(/[，；。！？]/u).map(part => part.trim()).find(part => part.length <= 24 && /说法(?:有|相互)?冲突|说法矛盾/u.test(part));
-      const label = conflict ? "证据冲突"
-        : item.conclusion === "insufficient_evidence" ? "证据不足" : item.conclusion === "not_met" ? "与要求不符" : "未列入报告候选";
+      const label = conflict ? "证据冲突" : item.conclusion === "not_met" ? "与要求不符" : "未列入报告候选";
       return <li key={id}>
         {card ? <button className="sp-overview-other-item" onClick={() => select(id)}>
           <ProductThumbnail card={card}/> <strong>#{id}</strong> <b>{price(card)}</b>

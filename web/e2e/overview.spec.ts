@@ -1,11 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { ProjectFinding } from "../src/api/projectClient";
 
 // These controlled results exist only in the isolated temporary fixture service.
-async function overviewFixture(page: Page, options: { noReport?: boolean; running?: boolean; paused?: boolean; narrative?: boolean } = {}) {
+async function overviewFixture(page: Page, options: {
+  noReport?: boolean; running?: boolean; paused?: boolean; narrative?: boolean; changes?: ProjectFinding[];
+} = {}) {
   let version = 1;
-  let monitorState = options.paused ? "paused" : "waiting";
-  let failMonitor = false;
-  await page.route("**/api/tasks/10/monitors", route => route.fulfill(failMonitor ? { status: 503, json: { detail: "unavailable" } } : { json: {
+  const monitorState = options.paused ? "paused" : "waiting";
+  await page.route("**/api/tasks/10/monitors", route => route.fulfill({ json: {
     enabled: true, platform_enabled: true, candidate_pool_count: 35,
     items: [{ id: 101, task_id: 10, state: monitorState, desired_state: null, error_code: null, result: {}, next_run_at: null, updated_at: "2026-10-22T02:00:00Z" }],
   } }));
@@ -16,7 +18,7 @@ async function overviewFixture(page: Page, options: { noReport?: boolean; runnin
     data.project.status = "active"; data.phase = options.noReport ? "collecting_baseline" : "incremental";
     data.total = 35; data.eligible = 8;
     data.coverage = { rule_excluded: 10, waiting: 5, needs_information: 2, under_ai: 0, evaluated: 7, summarized: 11, blocked: 0 };
-    data.changes = [{ id: 1, content: "已保存的候选变化", created_at: "2026-10-22T02:10:00Z" }];
+    data.changes = options.changes ?? [{ id: 1, content: "已保存的候选变化", created_at: "2026-10-22T02:10:00Z" }];
     data.report = options.noReport ? null : { id: version, study_id: 40, content, candidate_ids_json: JSON.stringify([id]), snapshot_at: "2026-10-22T01:00:00Z", created_at: "2026-10-22T02:00:00Z", limited: 1 };
     data.studies = options.noReport ? [] : [{ id: 40, kind: "initial", state: "completed", listing_ids: [id], snapshot_at: "2026-10-22T01:00:00Z", finished_at: "2026-10-22T02:00:00Z", created_at: "2026-10-22T01:00:00Z", error: null,
       result: { content, candidate_ids: [id], research: options.narrative ? null : { criteria: [{ criterion_id: "repair", description: "维修情况", priority: "hard", source_refs: ["task_goal"], source_message_ids: [] }],
@@ -24,25 +26,24 @@ async function overviewFixture(page: Page, options: { noReport?: boolean; runnin
     if (options.running) { data.studies.unshift({ id: 41, kind: "incremental", state: "running", listing_ids: [id], snapshot_at: "2026-10-22T03:00:00Z", created_at: "2026-10-22T03:00:00Z", result: null, error: null }); data.coverage.under_ai = 1; }
     await route.fulfill({ json: data });
   });
-  return { update: () => { version++; }, monitor: (state: string) => { monitorState = state; }, failMonitor: () => { failMonitor = true; } };
+  return { update: () => { version++; } };
 }
 
-test("overview monitor and research drill-downs share the contextual return without changing sidebar navigation", async ({ page }) => {
+test("overview coverage links back from research without repeating dedicated panels", async ({ page }) => {
   await overviewFixture(page);
   await page.goto("/projects/10?view=overview");
-  for (const name of ["监控采集 ↗", "Agent 研究 ↗", "查看覆盖与研究状态 →"]) {
-    await page.locator("summary").filter({hasText:"运行详情"}).click();
-    await page.getByRole("button", { name, exact: true }).click();
-    await page.getByRole("link", { name: "返回研究概览", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "你的选购判断", exact: true })).toBeVisible();
-  }
+  await page.getByText("这份结论的依据与适用范围", { exact: true }).click();
+  await page.getByRole("button", { name: "查看覆盖与历史报告 →", exact: true }).click();
+  await page.getByRole("link", { name: "返回研究概览", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "你的选购判断", exact: true })).toBeVisible();
+  await expect(page.getByText("运行详情", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("图片证据与视觉调查", { exact: true })).toHaveCount(0);
 });
 
 test("overview quotes real conclusions and per-item findings while the full report has a separate reader", async ({ page }, info) => {
   const writes: string[] = []; page.on("request", request => { if (request.url().includes("/api/") && request.method() !== "GET") writes.push(request.url()); });
   await overviewFixture(page); await page.goto("/projects/10");
   const current = page.locator(".sp-current-report");
-  await page.locator("summary").filter({hasText:"运行详情"}).click();
   await expect(current.getByText("建议先核实机器状态，再确定交易对象。", { exact: true })).toBeVisible();
   await expect(page.getByText("配置描述值得继续核对，尚不能直接下单。", { exact: true })).toBeVisible();
   await expect(current.locator(".sp-decision-risk")).toHaveText("待核实 维修情况");
@@ -51,11 +52,6 @@ test("overview quotes real conclusions and per-item findings while the full repo
   await page.locator(".sp-overview-concerns summary").click();
   await expect(page.locator(".sp-overview-concerns").getByText("维修记录与实物情况仍待核实", { exact: true })).toBeVisible();
   await expect(current.getByText(/报告版本 1 的结尾/)).toHaveCount(0);
-  const metrics = page.getByRole("region", { name: "项目运行概况" });
-  await expect(metrics.getByText("等待下一轮", { exact: true })).toHaveAttribute("data-kind", "waiting");
-  await expect(metrics.getByText("本项目研究当前空闲", { exact: true })).toHaveAttribute("data-kind", "waiting");
-  await expect(metrics.getByText("35", { exact: true })).toBeVisible(); await expect(metrics.getByText("7", { exact: true })).toBeVisible();
-  await expect(metrics.getByText(/11\s*件仅批次概述/)).toBeVisible();
   expect(await current.evaluate(node => getComputedStyle(node).overflowY)).not.toMatch(/auto|scroll/);
   await current.getByRole("button", { name: "阅读完整报告" }).click();
   const reader = page.getByRole("dialog", { name: "完整研究报告" });
@@ -68,35 +64,107 @@ test("overview quotes real conclusions and per-item findings while the full repo
   await expect(listing.getByRole("heading", { name: "条件匹配", exact: true })).toBeVisible();
   await expect(listing.locator(".sp-listing-more")).not.toHaveAttribute("open");
   await expect(listing.locator(".sp-listing-visual")).not.toHaveAttribute("open");
-  await page.keyboard.press("Escape");
-  await expect(listing).toBeHidden();
-
-  const visualEvidence = page.locator("summary").filter({ hasText: "图片证据与视觉调查" });
-  await visualEvidence.click();
-  await page.getByRole("button", { name: "查看图片与逐条依据 →", exact: true }).click();
+  await listing.locator(".sp-listing-visual > summary").click();
   await expect(listing.locator(".sp-listing-visual")).toHaveAttribute("open");
-  await expect(listing.locator(".sp-listing-visual > summary")).toBeFocused();
   await expect(listing.locator(".sp-listing-more")).not.toHaveAttribute("open");
   await page.keyboard.press("Escape");
   await expect(listing).toBeHidden();
-  await visualEvidence.click();
   expect(writes).toEqual([]); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   await page.screenshot({ path: info.outputPath("overview-compact.png"), fullPage: true });
 });
 
-test("no-report, active research, waiting collection and paused collection remain distinct", async ({ page }) => {
-  const scenario = await overviewFixture(page, { noReport: true, running: true, paused: true });
+test("no-report overview can show active research without duplicate runtime controls", async ({ page }) => {
+  await overviewFixture(page, { noReport: true, running: true, paused: true });
   await page.goto("/projects/10");
-  await page.locator("summary").filter({hasText:"运行详情"}).click();
-  const metrics = page.getByRole("region", { name: "项目运行概况" });
-  await expect(metrics.getByText("研究正在执行", { exact: true })).toHaveAttribute("data-kind", "running");
-  await expect(metrics.getByText("采集已暂停", { exact: true })).toHaveAttribute("data-kind", "paused");
   await expect(page.getByRole("heading",{name:"正在进行首轮研究",exact:true})).toBeVisible();
   await expect(page.getByRole("button", { name: "阅读完整报告" })).toHaveCount(0);
   await expect(page.locator(".sp-overview-product")).toHaveCount(0);
-  scenario.monitor("running"); await expect(metrics.getByText("正在采集", { exact: true })).toHaveAttribute("data-kind", "running", { timeout: 8000 });
-  scenario.monitor("waiting"); await expect(metrics.getByText("等待下一轮", { exact: true })).toHaveAttribute("data-kind", "waiting", { timeout: 8000 });
-  scenario.failMonitor(); await expect(metrics.getByText("状态暂不可确认", { exact: true })).toBeVisible({ timeout: 8000 });
+  await expect(page.getByText("运行详情", { exact: true })).toHaveCount(0);
+});
+
+test("important changes open the relevant evidence and stay in history after marking as read", async ({ page }) => {
+  const initial = { id: 9, report_id: 1, kind: "initial_report", content: "", created_at: "2026-10-22T02:10:00Z" };
+  const candidate = { ...initial, id: 10, kind: "candidate_risk_changed" };
+  const changes: ProjectFinding[] = [candidate, initial];
+  await overviewFixture(page, { changes });
+  const overview = await (await page.request.get("/api/projects/10/overview")).json();
+  const listingId = overview.cards[0].listing_id;
+  changes[0] = { ...candidate, listing_ids_json: JSON.stringify([listingId]) };
+  const seen = [...changes].map(change => ({ ...change, read: 1 }));
+  await page.route("**/api/projects/10/read", async route => {
+    expect(route.request().postDataJSON()).toEqual({ report_id: 1, finding_ids: [10, 9] });
+    changes.length = 0;
+    await route.fulfill({ json: { report_id: 1 } });
+  });
+  await page.route("**/api/projects/10/findings", route => route.fulfill({ json: { items: seen, next_before_id: null } }));
+  await page.goto("/projects/10?view=overview");
+  const updates = page.locator(".sp-overview-changes");
+  const header = updates.locator(".sp-finding-header");
+  await expect(header.getByRole("heading", { name: "重要变化" })).toBeVisible();
+  await updates.getByRole("button", { name: `查看商品 #${listingId}`, exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "商品详情", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await updates.getByRole("button", { name: "查看报告 →", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "完整研究报告" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await header.getByRole("button", { name: "标为已读" }).click();
+  await expect(header.getByRole("heading", { name: "暂无新变化" })).toBeVisible();
+  await expect(header.getByRole("button", { name: "标为已读" })).toHaveCount(0);
+  await header.getByRole("button", { name: "查看全部变化记录" }).click();
+  await expect(updates.getByText("候选的条件判断有变化", { exact: true })).toBeVisible();
+  await expect(updates.getByRole("button", { name: "将此条标为已查看" })).toHaveCount(0);
+});
+
+test("the compact goal edit link stays aligned with the summary when expanded", async ({ page }) => {
+  await page.setViewportSize({ width: 1276, height: 1251 });
+  await overviewFixture(page);
+  await page.goto("/projects/10?view=overview");
+  const goal = page.locator(".sp-project-goal-compact");
+  const summary = goal.locator("summary");
+  const edit = goal.getByRole("link", { name: "调整目标 →", exact: true });
+  await expect(edit).toBeVisible();
+
+  const summaryBox = (await summary.boundingBox())!;
+  const editBox = (await edit.boundingBox())!;
+  expect(editBox.x).toBeGreaterThanOrEqual(summaryBox.x + summaryBox.width);
+  expect(Math.abs(editBox.y + editBox.height / 2 - summaryBox.y - summaryBox.height / 2)).toBeLessThan(1);
+
+  await summary.click();
+  await expect(goal.locator("details")).toHaveAttribute("open");
+  await expect(goal.locator(".sp-project-goal-text")).toBeVisible();
+  expect(Math.abs((await edit.boundingBox())!.y - editBox.y)).toBeLessThan(1);
+  await edit.click();
+  await expect(page.getByRole("dialog", { name: "调整选购条件", exact: true })).toBeVisible();
+});
+
+for (const width of [1276, 974]) {
+  test(`overview follow-up entries stack and align at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1091 });
+    await overviewFixture(page);
+    await page.goto("/projects/10?view=overview");
+    const rows = page.locator(".sp-overview-followup > details > summary");
+    await expect(rows).toHaveText(["这份结论的依据与适用范围", "购买前核对"]);
+    const [scope, checks] = await rows.evaluateAll(elements =>
+      elements.map(element => element.getBoundingClientRect().toJSON()));
+    expect(checks.x).toBe(scope.x);
+    expect(checks.y).toBeGreaterThanOrEqual(scope.bottom);
+  });
+}
+
+test("photo investigation lives with the product and loads only when requested", async ({ page }) => {
+  await overviewFixture(page);
+  let requests = 0;
+  page.on("request", request => { if (/\/visual-investigations\?listing=/.test(request.url())) requests++; });
+  await page.goto("/projects/10?view=research");
+  await expect(page.getByRole("button", { name: "图片调查", exact: true })).toHaveCount(0);
+  await page.goto("/projects/10?view=products");
+  await page.locator("button.sp-product-cell").first().click();
+  const drawer = page.getByRole("dialog", { name: "商品详情", exact: true });
+  await drawer.locator(".sp-listing-visual > summary").click();
+  expect(requests).toBe(0);
+  await drawer.getByRole("button", { name: "查看 Agent 视觉调查计划" }).click();
+  await expect(page.getByRole("heading", { name: "Agent 选择性视觉调查" })).toBeVisible();
+  expect(requests).toBe(1);
 });
 
 test("missing narrative summary is explicit and unrelated short answers never become report conclusions", async ({ page }) => {

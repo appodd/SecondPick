@@ -920,6 +920,6 @@
 .sp-research-task-details{margin-top:12px}.sp-research-task-details>summary{cursor:pointer;color:#526583;font-size:13px}
 .sp-research-progress{font-weight:600;color:#334155}.sp-project-guide{background:#f4f7ff;border:1px solid #e4eaff;border-radius:14px;padding:16px 20px;margin-bottom:16px}
 .sp-project-guide>div:last-child{display:flex;gap:12px;flex-wrap:wrap;margin-top:12px}.sp-project-guide>div:last-child button{display:grid;text-align:left;gap:4px;flex:1;min-width:100px}.sp-project-guide span{color:#64748b;font-size:12px}
-.ux2-shortlist .ux2-shortlist-empty{padding:24px;min-height:0}.ux2-shortlist:not(:has(.ux2-comparison-tray)){padding-bottom:0}
+.ux2-shortlist:not(:has(.ux2-comparison-tray)){padding-bottom:0}
 .sp-shell:has(.ux2-comparison-tray) .ua-floating{bottom:108px}
 .ux2-comparison{scroll-margin-top:80px}

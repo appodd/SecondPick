@@ -3,6 +3,7 @@ import base64
 import asyncio
 import binascii
 import json
+import secrets
 import struct
 import time
 import zlib
@@ -11,11 +12,33 @@ from shopping_agent.vision import encode, exchange_once, provider_for, redact
 from shopping_agent.vision_profiles import ProfileError
 
 
-def test_image():
+def _png(rows):
     def chunk(kind, data):
         return struct.pack('!I', len(data))+kind+data+struct.pack('!I', binascii.crc32(kind+data)&0xffffffff)
-    raw = b''.join(b'\x00'+b'\xff\x00\x00'*8 for _ in range(8))
-    return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR', struct.pack('!2I5B', 8, 8, 8, 2, 0, 0, 0))+chunk(b'IDAT', zlib.compress(raw))+chunk(b'IEND', b'')
+    raw = b''.join(b'\x00'+row for row in rows)
+    size = struct.pack('!2I5B', len(rows[0]) // 3, len(rows), 8, 2, 0, 0, 0)
+    return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR', size)+chunk(b'IDAT', zlib.compress(raw))+chunk(b'IEND', b'')
+
+
+def test_image():
+    return _png([b'\xff\x00\x00'*8]*8)
+
+
+def verify_codex_images(runtime):
+    palette = {'red': b'\xff\x00\x00', 'blue': b'\x00\x00\xff',
+               'green': b'\x00\xff\x00', 'yellow': b'\xff\xff\x00'}
+    names = tuple(palette)
+    colors = [secrets.choice(names) for _ in range(9)]
+    rows = [b''.join(palette[color]*64 for color in colors[i:i+3])
+            for i in range(0, 9, 3) for _ in range(64)]
+    schema = {'type': 'object', 'required': ['colors'], 'additionalProperties': False,
+              'properties': {'colors': {'type': 'array', 'minItems': 9, 'maxItems': 9,
+                                        'items': {'type': 'string', 'enum': list(names)}}}}
+    result = runtime.run_image_json(
+        'Read the attached 3 by 3 color grid row by row, left to right, starting at the top. '
+        'Return the nine color names as the colors array. Use only the attached image.',
+        [('image/png', _png(rows))], schema, timeout_seconds=60)
+    return json.loads(result) == {'colors': colors}
 
 
 def verification_body(model):

@@ -304,9 +304,10 @@ test("partial reuse reassesses one candidate and saves fresh group nominations",
   expect(data.research.assessment_batches.at(-1).result.assessments.map((item: { listing_id: number }) => item.listing_id)).toEqual([changedId]);
   expect(data.research.reviews.at(-1).nomination_progress).toEqual({ required: true, total_groups: 3, completed_groups: 3, pending_groups: 0 });
   expect(data.research.comparisons.at(-1).coverage.assessed_count).toBe(55);
-  await expect(page.getByText(/重新提名进度：已保存 3\/3 组；提名已完成/)).toBeVisible();
+  const latestReview = page.getByRole("region", { name: "历史候选重评进度", exact: true }).last();
+  await expect(latestReview).toContainText("重新提名进度：已保存 3/3 组；提名已完成。");
   await page.reload();
-  await expect(page.getByText(/重新提名进度：已保存 3\/3 组；提名已完成/)).toBeVisible();
+  await expect(latestReview).toContainText("重新提名进度：已保存 3/3 组；提名已完成。");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 

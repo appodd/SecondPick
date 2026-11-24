@@ -6,6 +6,7 @@ from pathlib import Path
 from httpx import ASGITransport, AsyncClient
 import pytest
 
+from shopping_agent.codex_runtime import CodexRuntime
 from shopping_agent.db import (
     add_listing_snapshot,
     add_saved_report,
@@ -131,7 +132,7 @@ async def web_client(tmp_path: Path, monkeypatch) -> AsyncIterator[AsyncClient]:
 
     monkeypatch.setattr(
         "shopping_agent.setup_status.check_codex_availability",
-        lambda: CodexStatus(
+        lambda **_: CodexStatus(
             cli_available=True,
             auth_available=True,
             detail="authenticated",
@@ -151,6 +152,23 @@ async def web_client(tmp_path: Path, monkeypatch) -> AsyncIterator[AsyncClient]:
         client.database_path = database_path
         client.reports_dir = reports_dir
         yield client
+
+
+async def test_codex_checks_match_the_running_research_cli(web_client, tmp_path, monkeypatch) -> None:
+    runtime = CodexRuntime(tmp_path, codex_bin=str(tmp_path / "configured-codex.exe"))
+    web_client.app.state.codex_runtime = runtime
+    calls = []
+
+    def check(*, codex_bin, cwd):
+        calls.append((codex_bin, cwd))
+        return CodexStatus(cli_available=True, auth_available=True, detail="authenticated")
+
+    monkeypatch.setattr("shopping_agent.setup_status.check_codex_availability", check)
+    setup = await web_client.get("/api/setup/status")
+    explicit = await web_client.post("/api/setup/check-codex")
+    assert setup.status_code == explicit.status_code == 200
+    assert setup.json()["codex"] == explicit.json()
+    assert calls == [(runtime.build_command(tmp_path / "answer.json")[0], str(runtime.project_root))] * 2
 
 
 @pytest.mark.parametrize(

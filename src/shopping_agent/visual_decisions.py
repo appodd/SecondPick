@@ -91,8 +91,11 @@ def guard_attempts(conn, approval, images, stamp, limits=None):
     key=attempt_key(approval,images,stamp)
     prior=conn.execute('SELECT id FROM studies WHERE request_key=?',(key,)).fetchone()
     if prior:return prior[0]
-    rows=conn.execute("SELECT s.id,x.context_json FROM studies s JOIN study_goal_bindings b ON b.study_id=s.id LEFT JOIN study_evidence_context x ON x.study_id=s.id WHERE s.task_id=? AND s.kind='visual' AND b.goal_revision=? ORDER BY s.id DESC LIMIT ?",
-                      (approval.task_id,approval.goal_revision,limits.max_history+1)).fetchall()
+    rows=conn.execute("""SELECT s.id,x.context_json FROM studies s JOIN study_goal_bindings b ON b.study_id=s.id
+        LEFT JOIN study_evidence_context x ON x.study_id=s.id WHERE s.task_id=? AND s.kind='visual' AND b.goal_revision=?
+        AND COALESCE(CASE WHEN json_valid(x.context_json) THEN json_extract(x.context_json,'$.visual.approval.listing_id') END,?)=?
+        ORDER BY s.id DESC LIMIT ?""",
+        (approval.task_id,approval.goal_revision,approval.listing_id,approval.listing_id,limits.max_history+1)).fetchall()
     if len(rows)>limits.max_history:raise ValueError('visual_history_limit_requires_manual_review')
     hashes={i['sha256'] for i in images};count=0
     for row in rows:
@@ -100,6 +103,10 @@ def guard_attempts(conn, approval, images, stamp, limits=None):
             visual=json.loads(row['context_json'])['visual'];old=visual['approval']
             if old['listing_id']!=approval.listing_id:continue
             count+=1
+            if (approval.authorization_source=='automatic_cached' and old.get('authorization_source')=='automatic_cached'
+                    and visual.get('item_signature')==approval.item_signature
+                    and (visual.get('analysis') or {}).get('signature')==stamp['signature']):
+                raise ValueError('automatic_visual_question_already_attempted')
             overlap=hashes & {i['sha256'] for i in visual['images']}
             if not overlap:continue
             if not visual.get('analysis'):raise ValueError('legacy_visual_attempt_requires_manual_review')
@@ -191,7 +198,11 @@ def catalog(research,task,listing,settings=None,*,purpose=None,inv=None,limits=N
     settings=profile(research,settings);inv=inv or inventory(research,task,listing)
     card=next(c for c in research.cards(task) if c['listing_id']==listing);goal=research.goal(task)
     with research.db() as conn:
-        rows=conn.execute("SELECT s.*,b.task_id AS binding_task,b.goal_revision,x.context_json FROM studies s LEFT JOIN study_goal_bindings b ON b.study_id=s.id LEFT JOIN study_evidence_context x ON x.study_id=s.id WHERE s.task_id=? AND s.kind='visual' ORDER BY s.id DESC LIMIT ?",(task,limits.max_history+1)).fetchall()
+        rows=conn.execute("""SELECT s.*,b.task_id AS binding_task,b.goal_revision,x.context_json
+            FROM studies s LEFT JOIN study_goal_bindings b ON b.study_id=s.id
+            LEFT JOIN study_evidence_context x ON x.study_id=s.id WHERE s.task_id=? AND s.kind='visual'
+            AND CASE WHEN json_valid(x.context_json) THEN json_extract(x.context_json,'$.visual.approval.listing_id') END=?
+            ORDER BY s.id DESC LIMIT ?""",(task,listing,limits.max_history+1)).fetchall()
     observations=[];attempts=[];seen=set();count=0
     for row in rows[:limits.max_history]:
         try:
@@ -244,6 +255,35 @@ def mark_observation(research,task,study,observation_id,*,state,reason):
         conn.execute('UPDATE study_evidence_context SET context_json=? WHERE study_id=?',(json.dumps(ctx,ensure_ascii=False),study))
 
 
+# Triage saved criteria conservatively. These terms identify a possible reason
+# to read pixels, and say nothing about the content of any particular image.
+_VISIBLE_CRITERION = re.compile(
+    r'型号|代际|铭牌|配置|内存|显存|显卡|处理器|芯片|硬盘|存储容量|接口|配件|原盒|线材|成色|外观|磨损|磕碰|裂痕|划痕|'
+    r'\b(?:model|generation|specifications?|ram|memory|cpu|processor|gpu|graphics|storage|ports?|accessories|'
+    r'cosmetic|appearance|cracks?|scratches?|dents?)\b', re.I
+)
+_OTHER_EVIDENCE = re.compile(
+    r'维修|拆修|电池健康|循环次数|功能|漂移|库存|在售|运费|到手价|保修|真伪|正品|'
+    r'\b(?:repair|servic(?:e|ing)|battery health|cycle count|functionality|drift|stock|shipping|'
+    r'warranty|authenticity|genuine)\b', re.I
+)
+
+
+def _visual_check_questions(assessment, criteria):
+    judgments = {j['criterion_id']: j['status'] for j in assessment['judgments']}
+    checks = []
+    for criterion in criteria:
+        status = judgments.get(criterion['criterion_id'])
+        text = ' '.join(criterion['description'].split())
+        if (status not in {'UNKNOWN', 'CONFLICT'} or len(text) > 400
+                or not _VISIBLE_CRITERION.search(text) or _OTHER_EVIDENCE.search(text)):
+            continue
+        checks.append(dict(criterion_id=criterion['criterion_id'], description=text,
+                           priority=criterion['priority'], status=status))
+    checks.sort(key=lambda c: (c['priority'] != 'hard', c['status'] != 'CONFLICT'))
+    return checks[:3]
+
+
 def plan(research,task,listing,settings=None,*,explicit_request=False,budget_accepted=False,
          remaining_requests=None,approval=None,now=None,purpose=None,limits=None,audit=None):
     from shopping_agent import project_visual as pv
@@ -254,13 +294,16 @@ def plan(research,task,listing,settings=None,*,explicit_request=False,budget_acc
     with research.db() as conn:
         favorite=bool(conn.execute('SELECT 1 FROM favorites WHERE task_id=? AND listing_id=?',(task,listing)).fetchone())
         rows=conn.execute("SELECT s.id,s.state,s.result_json,s.request_json,s.versions_json,b.goal_revision FROM studies s JOIN study_goal_bindings b ON b.study_id=s.id WHERE s.task_id=? AND s.kind!='visual' ORDER BY s.id DESC LIMIT 100",(task,)).fetchall()
-    signature=research.signature(card);prior=None;consumed=set();cited=set();in_progress=False;dependents=[]
+    signature=research.signature(card);prior=None;prior_criteria=[];consumed=set();cited=set();in_progress=False;dependents=[]
     marks={m['observation_id']:m for m in audit['observations'] if m['observation_id']}
     for row in rows:
         try:
             if row['goal_revision']!=goal['revision']:continue
             request=json.loads(row['request_json']);result=json.loads(row['result_json'] or '{}')
-            if row['state']=='completed' and prior is None and [listing,signature] in json.loads(row['versions_json']):prior=assessment(result,listing)
+            if row['state']=='completed' and prior is None and [listing,signature] in json.loads(row['versions_json']):
+                prior=assessment(result,listing)
+                if prior is not None:
+                    prior_criteria=result['research']['criteria']
             refs={o['id'] for o in request.get('review_context',{}).get('visual_evidence',{}).get('observations',[]) if o['listing_id']==listing}
             if row['state']=='completed' and [listing,signature] in json.loads(row['versions_json']) and assessment(result,listing):
                 consumed|=refs
@@ -291,7 +334,7 @@ def plan(research,task,listing,settings=None,*,explicit_request=False,budget_acc
     else:
         if not settings.enabled:gates.append('visual_disabled')
         try:
-            if not provider_for(settings.provider).supports(settings.model):gates.append('model_not_declared_visual')
+            if settings.provider!='codex' and not provider_for(settings.provider).supports(settings.model):gates.append('model_not_declared_visual')
         except ValueError:gates.append('provider_unavailable')
         if settings.timeout_seconds>300 or settings.max_output_tokens>3000:gates.append('configured_resource_limit')
     if policy['paused'] or policy['completed']:gates.append('project_paused_or_completed')
@@ -338,11 +381,14 @@ def plan(research,task,listing,settings=None,*,explicit_request=False,budget_acc
     elif not new_images and not explicit_request and 'structured_conflict' not in priority:
         action='manual_review';reasons.append('只有目标、分析口径或文字绑定变化；先确认是否需重新看图，不机械重发同图')
     else:
-        action='needs_analysis';reasons.append('有候选/异常线索且存在可补充可见信息的图片；实际增量价值尚需审批确认')
+        action='needs_analysis';reasons.append('这件商品值得继续核对。现有图片内容还需查看，请按问题手动选图。')
+    suggested_checks = (_visual_check_questions(prior, prior_criteria)
+                        if action == 'needs_analysis' and prior and not outside_budget else [])
     public_marks=[{k:v for k,v in m.items() if k!='bundle'} for m in audit['observations']]
     return dict(task_id=task,listing_id=listing,goal_revision=goal['revision'],action=action,
         state='blocked' if action=='needs_analysis' and gates else 'planned' if action=='needs_analysis' else action,
         reasons=reasons,priority_reasons=sorted(set(priority)),gates=list(dict.fromkeys(gates)),
+        suggested_checks=suggested_checks,
         execution_enabled=False,automatic_ready=False,selected_images=[{k:i[k] for k in ('media_id','sha256','bytes','width','height')} for i in selected] if action=='needs_analysis' else [],
         reusable_observation_ids=[b['id'] for b in usable],freshness=public_marks,
         provided_observation_ids=sorted(consumed),cited_observation_ids=sorted(cited),

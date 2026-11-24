@@ -184,7 +184,7 @@ test("shortlist and overview return to their origin while a direct or unsafe URL
   await page.getByRole("link", { name: /查看行情参考/ }).first().click();
   await page.reload();
   await page.getByRole("link", { name: "返回候选清单", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "候选来源", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "候选清单", exact: true })).toBeVisible();
   await page.goto("/projects/10?view=overview");
   await page.getByRole("link", { name: "查看挂牌行情", exact: true }).click();
   await page.getByRole("link", { name: "返回研究概览", exact: true }).click();
@@ -205,7 +205,7 @@ test("overview all-candidates entry returns to overview, including a nested mark
   await all.scrollIntoViewIfNeeded();
   const before = await page.evaluate(() => window.scrollY);
   await all.click();
-  await expect(page.getByRole("heading", { name: "候选来源", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "候选清单", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "返回研究概览", exact: true })).toBeVisible();
   await page.reload();
   await page.getByRole("checkbox", { name: /^对比 / }).first().click();

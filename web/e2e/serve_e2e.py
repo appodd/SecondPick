@@ -368,7 +368,7 @@ def main() -> None:
         # Isolated UI tests must not even invoke a real CLI login diagnostic.
         # Research itself already uses DemoRuntime; setup reads share this guard.
         from shopping_agent import setup_status
-        setup_status.check_codex_availability = lambda: setup_status.CodexStatus(
+        setup_status.check_codex_availability = lambda **_: setup_status.CodexStatus(
             cli_available=False, auth_available=False, detail='Isolated E2E: CLI checks disabled')
         app.state.codex_runtime = DemoRuntime(database_path)
         app.state.browser_backend = DemoBrowser()

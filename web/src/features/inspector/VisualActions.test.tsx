@@ -14,6 +14,26 @@ function mock(fail=false){const calls:{url:string;body:any}[]=[];vi.stubGlobal('
 async function confirm(){fireEvent.click(screen.getByRole('checkbox',{name:/图片 #3/}));fireEvent.click(screen.getByRole('button',{name:'审查图片分析范围'}));await screen.findByText('冻结输入与执行范围');fireEvent.click(screen.getByRole('button',{name:'确认范围，暂不执行'}));await screen.findByText(/范围已确认/);}
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 it('selection alone never submits and unselected input cannot preview',()=>{const calls=mock();render(<VisualActions data={view()} base={base} refresh={()=>{}}/>);expect(screen.getByRole('button',{name:'审查图片分析范围'})).toBeDisabled();fireEvent.click(screen.getByRole('checkbox',{name:/图片 #3/}));expect(calls).toHaveLength(0);});
+it('uses a suggested question and only the locally previewable photo the user selects', async () => {
+  const calls = mock(), data = view();
+  data.images.push({ ...data.images[0], media_id: 4 });
+  data.visual_decision = { action: 'needs_analysis', state: 'blocked', reasons: [], gates: [],
+    reusable_observation_ids: [], execution_enabled: false,
+    suggested_checks: [{ criterion_id: 'memory', description: 'iMac 内存至少 16 GB', priority: 'hard', status: 'UNKNOWN' }] };
+  render(<VisualActions data={data} base={base} refresh={()=>{}} />);
+  fireEvent.click(screen.getByRole('button', { name: 'iMac 内存至少 16 GB' }));
+  expect(screen.getByRole('link', { name: '查看已保存的图片 #4' })).toHaveAttribute('href', base + '/visual-images/4?sha256=' + hash);
+  expect(screen.getByRole('button', { name: '审查图片分析范围' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('checkbox', { name: /图片 #4/ }));
+  expect(screen.getByRole('checkbox', { name: /图片 #3/ })).not.toBeChecked();
+  expect(calls).toHaveLength(0);
+  fireEvent.click(screen.getByRole('button', { name: '审查图片分析范围' }));
+  await screen.findByText('冻结输入与执行范围');
+  expect(calls).toEqual([{
+    url: base + '/visual-approval/preview',
+    body: { media_ids: [4], purpose: '核对照片中可见的这项条件：iMac 内存至少 16 GB' },
+  }]);
+});
 it('confirmation is not execution and the server gate stays authoritative',async()=>{const calls=mock();render(<VisualActions data={view(false)} base={base} refresh={()=>{}}/>);await confirm();fireEvent.click(screen.getByLabelText(/我授权发送本次文字与图片/));expect(screen.getByRole('button',{name:'执行一次视觉分析'})).toBeDisabled();expect(calls.map(x=>x.url)).toEqual([base+'/visual-approval/preview',base+'/visual-approval/confirm']);});
 it('explicit double click only submits once and never starts followup',async()=>{const calls=mock(),refresh=vi.fn();render(<VisualActions data={view()} base={base} refresh={refresh}/>);await confirm();fireEvent.click(screen.getByLabelText(/我授权发送本次文字与图片/));const b=screen.getByRole('button',{name:'执行一次视觉分析'});fireEvent.click(b);fireEvent.click(b);await screen.findByText(/视觉分析完成/);expect(calls.filter(x=>x.url.endsWith('/execute'))).toHaveLength(1);expect(calls.some(x=>x.url.endsWith('/research'))).toBe(false);expect(refresh).toHaveBeenCalledOnce();expect(localStorage.length).toBe(0);});
 it('execution failure consumes UI ticket without retry',async()=>{const calls=mock(true);render(<VisualActions data={view()} base={base} refresh={()=>{}}/>);await confirm();fireEvent.click(screen.getByLabelText(/我授权发送本次文字与图片/));fireEvent.click(screen.getByRole('button',{name:'执行一次视觉分析'}));await screen.findByText('stopped, no retries');expect(calls.filter(x=>x.url.endsWith('/execute'))).toHaveLength(1);expect(screen.queryByRole('button',{name:'执行一次视觉分析'})).not.toBeInTheDocument();});

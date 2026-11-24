@@ -12,6 +12,7 @@ from shopping_agent.codex_runtime import CodexRuntime, AnswerResult, ActionReque
 from shopping_agent.db import connect, create_search_run, attach_run_to_task, upsert_listing, add_listing_snapshot
 from shopping_agent.monitoring import MonitorStore
 from shopping_agent.project_research import ProjectResearch
+from shopping_agent.project_goals import GoalConflict
 from shopping_agent.web.app import create_app
 from shopping_agent.web.project_routes import register_project_routes
 
@@ -107,6 +108,73 @@ def test_initial_concurrency_and_ingestion_during_frozen_run(research):
     assert research.overview(research.task_id)['studies'][0]['listing_ids']==third
 
 
+def test_report_saves_all_recommendations_and_reserves_incremental_slots(research):
+    old = [ingest(research) for _ in range(20)]
+    ranked = list(reversed(old))
+    calls = []
+
+    def report(request, **_):
+        calls.append(request)
+        assert request.report_recommendations
+        return AnswerResult(type='answer', content='模拟报告',
+                            candidate_ids=ranked if len(calls) == 1 else sorted(request.allowed_listing_ids))
+
+    research.runtime.run = report
+    assert research.enqueue(research.task_id)
+    assert research.execute_next()
+    assert json.loads(research.overview(research.task_id)['report']['candidate_ids_json']) == ranked
+
+    new = [ingest(research) for _ in range(10)]
+    assert research.enqueue(research.task_id)
+    assert research.execute_next()
+    assert [card.listing_id for card in calls[1].candidates] == ranked[:10] + new
+    reports = research.report_history(research.task_id)['items']
+    assert json.loads(reports[0]['candidate_ids_json']) == sorted([*ranked[:10], *new])
+    assert json.loads(reports[1]['candidate_ids_json']) == ranked
+
+
+def test_market_facets_reuse_project_research_and_current_goal(research):
+    task = research.task_id
+    first = ingest(research, title='MacBook Pro M3 16GB 512GB')
+    second = ingest(research, title='MacBook Pro M3 24GB 1TB')
+    calls = []
+
+    def report(request, **_):
+        calls.append(request)
+        return AnswerResult(type='answer', content='模拟挂牌分析', candidate_ids=[],
+                            market_facet_keys=['storage', '颜色猜测', 'memory'])
+
+    research.runtime.run = report
+    original = research.overview(task)['market']
+    assert 'facet_suggestion' not in original
+    study = research.enqueue(task)
+    assert research.execute_next()
+    assert len(calls) == 1 and calls[0].allowed_listing_ids == {first, second}
+    assert {option['key'] for option in calls[0].market_facet_options} == {'memory', 'storage'}
+    assert all(option['known_count'] == option['distinct_count'] == 2 for option in calls[0].market_facet_options)
+    after = research.overview(task)['market']
+    suggestion = {'study_id': study, 'keys': ['storage', 'memory']}
+    assert after['facet_suggestion'] == suggestion
+    assert after['groups'] == original['groups']
+
+    ingest(research, title='MacBook Pro M3 16GB 512GB')
+    assert research.enqueue(task)
+    assert research.execute_next()
+    assert calls[1].market_facet_options == ()
+    assert research.overview(task)['market']['facet_suggestion'] == suggestion
+
+    ingest(research, title='MacBook Pro M2 16GB 512GB')
+    assert research.enqueue(task)
+    assert research.execute_next()
+    assert {option['key'] for option in calls[2].market_facet_options} == {'chip', 'memory', 'storage'}
+    assert len(calls) == 3
+
+    revision = research.goal(task)['revision']
+    research.save_goal(task, goal='改选 MacBook', budget=7200, hard=[], soft=[],
+                       expected_revision=revision, request_key='facet-goal-change', confirmed=True)
+    assert 'facet_suggestion' not in research.overview(task)['market']
+
+
 def test_failure_retry_keeps_snapshot_and_favorites(research):
     first=ingest(research)
     research.favorite(research.task_id,first,True)
@@ -115,7 +183,17 @@ def test_failure_retry_keeps_snapshot_and_favorites(research):
     research.execute_next()
     assert research.overview(research.task_id)['report'] is None
     ingest(research)
-    research.retry(research.task_id,study)
+    revision = research.goal(research.task_id)['revision']
+    with pytest.raises(GoalConflict):
+        research.retry(research.task_id, study, expected_goal_revision=revision + 1)
+    with research.db() as conn:
+        conn.execute('UPDATE projects SET paused=1 WHERE task_id=?', (research.task_id,))
+    with pytest.raises(ValueError, match='研究已暂停'):
+        research.retry(research.task_id, study, expected_goal_revision=revision)
+    with research.db() as conn:
+        assert conn.execute('SELECT state FROM studies WHERE id=?', (study,)).fetchone()[0] == 'failed'
+        conn.execute('UPDATE projects SET paused=0 WHERE task_id=?', (research.task_id,))
+    assert research.retry(research.task_id, study, expected_goal_revision=revision) == {'id': study}
     research.runtime.fail=False
     research.execute_next()
     result=research.overview(research.task_id)
@@ -287,6 +365,11 @@ def test_project_routes_use_real_store_and_require_confirmation(tmp_path):
         history=client.get(f'/api/projects/{task_id}/goal/history')
         assert history.status_code==200 and history.json()['items'][0]['goal']=='买相机'
         assert history.json()['has_more'] is False
+        assert not client.get(f'/api/projects/{task_id}/investigations').json()['automatic_detail']['enabled']
+        opted_in = client.post('/api/projects', json=dict(title='电脑', goal='买电脑', auto_detail=True))
+        assert opted_in.status_code == 201
+        new_id = opted_in.json()['id']
+        assert client.get(f'/api/projects/{new_id}/investigations').json()['automatic_detail']['active']
         invalid=client.post(f'/api/projects/{task_id}/monitors',json=dict(name='相机',keyword='索尼',mode='timed',confirmed=1))
         assert invalid.status_code==422
         assert client.post(f'/api/projects/{task_id}/studies',json={'ids':[999],'request_key':'scope-test'}).status_code==400
@@ -295,8 +378,16 @@ def test_project_routes_use_real_store_and_require_confirmation(tmp_path):
 
 def test_project_and_window_creation_idempotency_and_distinct_modes(research):
     args=('相机','买相机',None,[],[],2,False)
-    first=research.create(*args,request_key='project-creation-123')
-    assert research.create(*args,request_key='project-creation-123')==first
+    first=research.create(*args,request_key='project-creation-123',auto_detail=True)
+    assert research.create(*args,request_key='project-creation-123',auto_detail=False)==first
+    from shopping_agent.project_investigations import ProjectInvestigations
+    manager = ProjectInvestigations(research)
+    policy = manager.list(first['id'])['automatic_detail']
+    assert policy['active'] and policy['goal_revision'] == policy['revision'] == 1
+    assert not manager.list(research.task_id)['automatic_detail']['enabled']
+    assert not research.policy(first['id'])['auto_research']
+    with research.source_db() as conn:
+        assert conn.execute('SELECT COUNT(*) FROM browser_jobs').fetchone()[0] == 0
     scope=dict(keyword='MacBook',max_pages=1,max_items=5,interval_seconds=60,collect_seller_profiles=False)
     first=research.create_window(research.task_id,'限时','timed',60,scope,'window-key-123')
     again=research.create_window(research.task_id,'限时','timed',60,scope,'window-key-123')

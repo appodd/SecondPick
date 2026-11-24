@@ -18,3 +18,7 @@
 .ua-investigations{margin:12px 0;padding:16px 20px;background:#fff;border:1px solid #e5ebf4;border-radius:12px}.ua-investigations>summary{cursor:pointer;font-size:13px;color:#526581}.ua-investigations[open]>summary{margin-bottom:14px}
 @media(min-width:1200px){.sp-shell:has(.ua-dock:not([hidden])){grid-template-columns:242px minmax(0,1fr) 440px}.sp-shell:has(.ua-dock:not([hidden])) .sp-main{grid-column:2;padding-left:24px;padding-right:24px}}
 @media(max-width:600px){.ua-dock{top:0;width:100%;z-index:85}.ua-session{padding:12px}.ua-user{margin-left:12px}.ua-assistant{margin-right:0}.ua-project small{-webkit-line-clamp:1}.sp-global-tools{gap:6px}}
+.ua-visual-limits { border:0; padding:0; margin:4px 0 0; min-width:0; display:flex; flex-wrap:wrap; gap:8px 16px; }
+.ua-visual-limits legend { padding:0; margin-bottom:6px; font-weight:600; }
+.ua-visual-limits label { display:flex; align-items:center; gap:6px; font-size:13px; }
+.ua-visual-limits select { min-width:48px; }

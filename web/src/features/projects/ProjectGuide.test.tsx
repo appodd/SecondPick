@@ -22,9 +22,22 @@ describe('real state guide projection',()=>{
 describe('guide lifecycle and safe navigation',()=>{
  function mount(d=data()){const go=vi.fn(),cache=new QueryClient({defaultOptions:{queries:{retry:false}}});const wrap=(v:ProjectOverview)=><QueryClientProvider client={cache}><ProjectGuide key={v.project.id} data={v} go={go}/></QueryClientProvider>;const result=render(wrap(d));return {go,...result,update:(v:ProjectOverview)=>result.rerender(wrap(v))};}
  it('first empty project shows five page responsibilities without an inner disclosure or duplicate action',()=>{const {go}=mount();const guide=screen.getByRole('complementary');expect(guide.querySelector('details')).toBeNull();expect(guide.querySelectorAll('nav button')).toHaveLength(5);expect(screen.getByText('五个页面分别做什么？')).toBeVisible();expect(screen.queryByRole('heading',{name:'目标已保存，下一步设置监控'})).toBeNull();fireEvent.click(screen.getByRole('button',{name:/监控任务/}));expect(go).toHaveBeenCalledWith('monitors');expect(fetch).not.toHaveBeenCalled()});
- it('closing and reopening preserves project preference',()=>{mount();fireEvent.click(screen.getByRole('button',{name:'关闭指南'}));expect(screen.queryByRole('complementary')).toBeNull();expect(localStorage.getItem('secondpick:project-guide:1')).toBe('dismissed');fireEvent.click(screen.getByRole('button',{name:'项目使用指南'}));expect(screen.getByText('五个页面分别做什么？')).toBeVisible()});
- it('daily existing project stays compact until requested',()=>{const d=data();d.total=5;mount(d);expect(screen.getByRole('button',{name:'项目使用指南'})).toBeVisible();expect(screen.queryByRole('complementary')).toBeNull();expect(fetch).not.toHaveBeenCalled()});
+ it('closing the introduction persists dismissal and the heading reopens it on demand',()=>{mount();fireEvent.click(screen.getByRole('button',{name:'关闭指南'}));expect(screen.queryByRole('complementary')).toBeNull();expect(localStorage.getItem('secondpick:project-guide:1')).toBe('dismissed');fireEvent.click(screen.getByRole('button',{name:'项目指南'}));expect(screen.getByText('五个页面分别做什么？')).toBeVisible();expect(localStorage.getItem('secondpick:project-guide:1')).toBe('dismissed')});
+ it('existing project guide closes via Escape or an outside click',()=>{
+   const d=data();d.total=5;mount(d);
+   const trigger=screen.getByRole('button',{name:'项目指南'});
+   expect(trigger).toHaveAttribute('aria-expanded','false');
+   fireEvent.click(trigger);
+   expect(screen.getByRole('complementary',{name:'项目指南'})).toBeVisible();
+   fireEvent.keyDown(screen.getByRole('button',{name:'关闭指南'}),{key:'Escape'});
+   expect(screen.queryByRole('complementary')).toBeNull();
+   expect(trigger).toHaveFocus();
+   fireEvent.click(trigger);
+   fireEvent.pointerDown(document.body);
+   expect(trigger).toHaveAttribute('aria-expanded','false');
+   expect(fetch).not.toHaveBeenCalled();
+ });
  it('sample changes do not turn page introductions into another next-step card',()=>{const {update}=mount();const d=data();d.eligible=20;d.total=20;update(d);expect(screen.getByRole('navigation',{name:'了解项目页面'})).toBeVisible();expect(screen.queryByRole('heading',{name:'样本已达到设定数量'})).toBeNull()});
- it('switching projects does not copy dismissed preference',()=>{const {update}=mount();fireEvent.click(screen.getByRole('button',{name:'关闭指南'}));const d=data();d.project.id=2;update(d);expect(screen.getByRole('button',{name:'关闭指南'})).toBeVisible();expect(localStorage.getItem('secondpick:project-guide:1')).toBe('dismissed');expect(localStorage.getItem('secondpick:project-guide:2')).toBe('open')});
+ it('switching projects does not copy dismissed preference',()=>{const {update}=mount();fireEvent.click(screen.getByRole('button',{name:'关闭指南'}));const d=data();d.project.id=2;update(d);expect(screen.getByRole('button',{name:'关闭指南'})).toBeVisible();expect(localStorage.getItem('secondpick:project-guide:1')).toBe('dismissed');expect(localStorage.getItem('secondpick:project-guide:2')).toBe('intro')});
  it('new user can refresh after samples arrive without losing the open guide',()=>{const first=mount();first.unmount();const d=data();d.total=5;mount(d);expect(screen.getByRole('button',{name:'关闭指南'})).toBeVisible()});
 });

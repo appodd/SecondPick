@@ -3,3 +3,27 @@
 @media(max-width:600px){.sp-visual-compare{flex-direction:column;overflow:visible}.sp-visual-compare>div{min-width:0;box-sizing:border-box;width:100%}}
 
 .visual-evidence pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:24rem;overflow:auto}.visual-evidence small{display:block;overflow-wrap:anywhere}.visual-evidence textarea{display:block;width:100%;min-height:5rem;box-sizing:border-box}.visual-evidence label{display:block;overflow-wrap:anywhere}.visual-evidence input[type=checkbox]{width:auto;margin-right:.4rem}
+
+.visual-check-suggestions {
+  padding: 10px 12px;
+  border: 1px solid var(--sp-line, #e3eaf2);
+  border-radius: 8px;
+  background: #f7f9ff;
+}
+.visual-check-suggestions h5, .visual-check-suggestions p { margin: 0 0 6px; }
+.visual-check-suggestions ul { list-style: none; margin: 0; padding: 0; }
+.visual-check-suggestions li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.visual-check-suggestions button[aria-pressed="true"] { color: #244ccf; background: #edf2ff; }
+.visual-image-choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 96px), 1fr)); gap: 8px; }
+.visual-image-choice { padding: 5px; min-width: 0; border: 1px solid var(--sp-line, #e3eaf2); border-radius: 8px; }
+.visual-image-choice[data-selected="true"] { border-color: var(--sp-blue, #315dfa); background: #f1f5ff; }
+.visual-image-choice a { display: block; }
+.visual-image-choice img { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; border-radius: 5px; background: #edf1f7; }
+.visual-approval .visual-image-choice label { display: flex; align-items: start; gap: 3px; margin: 5px 0 0; }
+.visual-approval .visual-image-choice input[type="checkbox"] { width: auto; flex: none; }
+.visual-current-findings { margin:12px 0; padding:10px 12px; border-radius:8px; background:#f4f7fc; }
+.visual-current-findings h4 { margin:0 0 6px; font-size:13px; }
+.visual-current-findings ul { list-style:none; padding:0; margin:0; }
+.visual-current-findings li { display:grid; gap:4px; font-size:13px; overflow-wrap:anywhere; }
+.visual-current-findings li + li { margin-top:8px; }
+.visual-current-findings small { color:var(--sp-muted,#596980); }

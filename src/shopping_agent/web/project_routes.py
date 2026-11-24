@@ -44,6 +44,10 @@ class ProjectInput(GoalInput):
         return value.strip()
 
 
+class ProjectCreateInput(ProjectInput):
+    auto_detail: StrictBool = False
+
+
 class StudyInput(Input):
     ids: list[int] | None = Field(default=None, max_length=20)
     question: str | None = Field(default=None, min_length=1, max_length=8000)
@@ -53,6 +57,7 @@ class StudyInput(Input):
 
 class InvestigationPlanInput(Input):
     ids: list[int] | None = Field(default=None, max_length=3)
+    detail_only: bool = False
 
     @field_validator('ids', mode='before')
     @classmethod
@@ -69,8 +74,20 @@ class InvestigationConfirmation(Input):
     @classmethod
     def explicit(cls, value):
         if value is not True:
-            raise ValueError('需要明确确认本次具体详情访问')
+            raise ValueError('必须明确确认')
         return value
+
+
+class CollectionDetailConfirmation(InvestigationConfirmation):
+    listing_id: int = Field(strict=True, ge=1)
+    goal_revision: int = Field(strict=True, ge=1)
+    evidence_key: str = Field(pattern=r'^[0-9a-f]{64}$')
+
+
+class AutomaticDetailAuthorization(InvestigationConfirmation):
+    enabled: StrictBool
+    goal_revision: int | None = Field(strict=True, ge=1)
+    expected_revision: int = Field(strict=True, ge=0)
 
 
 class GoalUpdate(GoalInput):
@@ -163,9 +180,43 @@ def register_project_routes(app: FastAPI):
     def investigation_list(task_id: int, request: Request, listing: int | None = Query(default=None,ge=1)):
         return investigations(request).list(task_id,listing=listing)
 
+    @app.get('/api/projects/{task_id}/investigations/suggestions')
+    def investigation_suggestions(task_id: int, request: Request, listing: int | None = Query(default=None,ge=1)):
+        return investigations(request).suggestions(task_id, listing=listing)
+
+    @app.put('/api/projects/{task_id}/investigations/automatic-detail')
+    def investigation_automatic_detail(task_id: int, body: AutomaticDetailAuthorization, request: Request):
+        return investigations(request).configure_automatic(
+            request.app.state.browser_store, task_id, enabled=body.enabled,
+            goal_revision=body.goal_revision, expected_revision=body.expected_revision,
+        )
+
     @app.post('/api/projects/{task_id}/investigations/plan')
     def investigation_plan(task_id: int, body: InvestigationPlanInput, request: Request):
-        return investigations(request).propose(task_id, body.ids)
+        return investigations(request).propose(task_id, body.ids, detail_only=body.detail_only)
+
+    @app.post('/api/projects/{task_id}/investigations/collect-detail')
+    def investigation_collect_detail(task_id: int, body: CollectionDetailConfirmation, request: Request,
+                                     config: Annotated[AppConfig, Depends(get_config)]):
+        from shopping_agent.browser_jobs import BrowserJobError
+        if not config.allow_login or 'xianyu' not in config.platforms:
+            raise BrowserJobError('collection_disabled', '当前未启用闲鱼浏览器采集。')
+        manager = investigations(request)
+        store = request.app.state.browser_store
+        try:
+            job = manager.collect_detail(store, task_id, body.listing_id, body.goal_revision, body.evidence_key)
+        except BrowserJobError as exc:
+            if exc.code == 'browser_busy':
+                raise BrowserJobError('browser_busy', '采集资源正忙，本次未创建调查任务；请等待现有任务结束后再次确认执行，不会停止监控。') from exc
+            raise
+        if job['state'] == 'queued':
+            try:
+                request.app.state.browser_coordinator.start(job['id'], config=config)
+            except BrowserJobError as exc:
+                if store.get(job['id'])['state'] == 'queued':
+                    store.finish(job['id'], 'failed', error_code=exc.code, error_detail=str(exc))
+                raise
+        return manager.list(task_id)
 
     @app.post('/api/projects/{task_id}/investigations/{ident}/approve')
     def investigation_approve(task_id: int, ident: int, body: InvestigationConfirmation, request: Request):
@@ -264,7 +315,7 @@ def register_project_routes(app: FastAPI):
             raise HTTPException(502, 'AI 解析失败，可保留原文并手动编辑：'+str(exc)[:300]) from exc
 
     @app.post('/api/projects', status_code=201)
-    def create_project(body: ProjectInput, request: Request):
+    def create_project(body: ProjectCreateInput, request: Request):
         return service(request).create(**body.model_dump())
 
     @app.delete('/api/projects/{task_id}')
@@ -325,8 +376,13 @@ def register_project_routes(app: FastAPI):
             raise HTTPException(409,str(exc)) from exc
 
     @app.post('/api/projects/{task_id}/studies/{study_id}/retry', status_code=202)
-    def retry(task_id: int, study_id: int, request: Request):
-        return service(request).retry(task_id, study_id)
+    def retry(task_id: int, study_id: int, request: Request,
+              expected_goal_revision: Annotated[int | None, Query(gt=0)] = None):
+        from shopping_agent.project_goals import GoalConflict
+        try:
+            return service(request).retry(task_id, study_id, expected_goal_revision=expected_goal_revision)
+        except GoalConflict as exc:
+            raise HTTPException(409, str(exc)) from exc
 
     @app.put('/api/projects/{task_id}/favorites/{listing_id}')
     def favorite(task_id: int, listing_id: int, request: Request):

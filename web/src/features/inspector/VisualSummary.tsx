@@ -1,17 +1,19 @@
 import { t, useLocale } from "../../i18n";
 import { useQuery } from "@tanstack/react-query";
 import { request } from "../../api/client";
-import { type VisualView } from "./VisualEvidence";
-import { comparisonObservations, currentObservation, highImpact, importantObservations, validObservations } from "./visualPresentation";
+import { ImageFindings, type VisualView } from "./VisualEvidence";
+import { comparisonObservations, currentFindings, currentObservation, highImpact, importantObservations, validObservations } from "./visualPresentation";
 import "./visual-evidence.css";
 
 /** Existing verified projection, at most two findings per product. Read-only, no execution or ranking. */
-export function VisualSummary({taskId,listingId,select,comparison=false,compact=false}:{taskId:number;listingId:number;select:(id:number)=>void;comparison?:boolean;compact?:boolean}) {
+export function VisualSummary({taskId,listingId,select,comparison=false,compact=false,decision=false}:{taskId:number;listingId:number;select:(id:number)=>void;comparison?:boolean;compact?:boolean;decision?:boolean}) {
   useLocale();
   const {data,isLoading,error}=useQuery({queryKey:["visual-evidence",taskId,listingId,undefined],retry:false,
-    queryFn:()=>request<VisualView>(`/api/projects/${taskId}/listings/${listingId}/visual-evidence`),staleTime:0});
+    queryFn:()=>request<VisualView>(`/api/projects/${taskId}/listings/${listingId}/visual-evidence`),staleTime:0,
+    refetchInterval:q=>decision&&q.state.data?.configuration_enabled?15000:false});
   const images=Array.isArray(data?.images)?data.images:[];
   const valid=data && Array.isArray(data.images) && Array.isArray(data.observations)?validObservations(data,taskId,listingId):[];
+  if(decision)return <ImageFindings taskId={taskId} rows={currentFindings(valid,true).slice(0,1)} decision/>;
   const rows=(comparison?comparisonObservations(valid):importantObservations(valid)).slice(0,2);
   const review=valid.filter(o=>o.review_state==="pending_review" || highImpact.has(o.subject??""));
   const unknown=valid.filter(o=>o.status!=="visible");

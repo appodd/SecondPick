@@ -121,6 +121,8 @@ export function Products({
         : [...selected, id],
     );
   }
+  if (market && data.market) return <MarketAnalysis key={data.project.id} data={data} rows={rows} select={select} />;
+
   return (
     <div className={`ux2-products${market ? " is-market-view" : ""}${filtersOpen ? " is-filter-open" : ""}`}>
 
@@ -199,7 +201,7 @@ export function Products({
             <button type="button" className="ux2-clear-filters" onClick={() => update(clearProductFilters)}>{t("清除筛选")}</button>
           </div>}
         </div>
-        <button disabled={!visible.length} onClick={() => setSelected([...new Set([...selected, ...visible.map(card => card.listing_id)])])}>{t("选择当前页")}</button>
+        {grid && visible.length > 0 && <button type="button" onClick={() => setSelected([...new Set([...selected, ...visible.map(card => card.listing_id)])])}>{t("选择当前页")}</button>}
       </div>}
       {display==='table'&&rows.length?<p className="ux2-table-hint">{t("左右滑动表格，查看价格、研究状态与操作。")}</p>:null}
       {selected.length && display !== "market" ? (

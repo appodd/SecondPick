@@ -26,7 +26,7 @@ test("task switch updates the URL and task header", async ({ page }) => {
   await page.goto("/tasks/1");
   await openTaskNavigation(page);
   const navigation = page.getByLabel("任务列表");
-  await expect(navigation.getByText(/显示 \d+ \/ \d+ 个任务/)).toBeVisible();
+  await expect(navigation).toContainText(`显示 ${firstPage.length} / ${firstPage.length + 1} 个任务`);
   const target = navigation.getByRole("link", { name: /Pocket 3 调研/ });
   for (let index = 0; index < 10 && await target.count() === 0; index++) {
     const loaded = await navigation.locator("li").count();
