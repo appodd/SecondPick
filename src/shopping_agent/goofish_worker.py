@@ -215,6 +215,8 @@ async def collect(root, directory, *, status=None):
             stop_event = {"round_id": job["round_id"], **safety.event}
             stop_event["requests_denied_after_latch"] = safety.requests_denied_after_latch
             stop_event["request_denials"] = safety.request_denial_summary()
+            if safety.denied_observation_resources:
+                stop_event["denied_observation_resources"] = safety.denied_observation_resources
             if safety.trigger_page is not None:
                 if screenshot is not None:
                     try:

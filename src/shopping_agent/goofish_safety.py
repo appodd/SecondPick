@@ -28,6 +28,7 @@ WIDGET_PROBE_FAILURES = {"timeout", "page_closed", "context_changed", "invalid_s
 FRAME_HINTS = ("baxia", "captcha", "j_middleware_frame_widget", "/_____tmd_____/punish")
 FRAME_ORIGIN_DOMAINS = ("goofish.com", "alicdn.com", "taobao.com")
 FRAME_DIAGNOSTIC_LIMIT = 32
+DIAGNOSTIC_RESOURCE_TYPES = {"script", "stylesheet", "image", "font", "xhr", "fetch"}
 
 
 def _frame_origin(frame):
@@ -322,6 +323,7 @@ class CollectionSafety:
         self.requests_denied_after_latch = 0
         self.frame_diagnostics = None
         self.denied_requests = {}
+        self.denied_observation_resources = {}
 
     def check(self):
         if self.blocked:
@@ -477,7 +479,8 @@ class CollectionSafety:
         if self.blocked:
             self.requests_denied_after_latch += 1
             stage = "observing" if self.verification_state == "SUSPECTED" else "after_terminal"
-            kind = self.denied_request_kind(route.request)
+            request = route.request
+            kind = self.denied_request_kind(request)
             if stage == "observing" and kind in {"trigger_child_navigation", "unattributed_navigation_with_hint"}:
                 self.frame_navigation_blocked = True
                 self.frame_changed.set()
@@ -494,6 +497,9 @@ class CollectionSafety:
                 raise
             else:
                 counts["aborted"] += 1
+            finally:
+                if stage == "observing" and kind == "non_navigation":
+                    self.record_denied_observation_resource(request)
             return
         self.sequence += 1
         meta = {**request_metadata(route.request), "request_sequence": self.sequence,
@@ -520,6 +526,27 @@ class CollectionSafety:
             return "main_frame_navigation"
         except Exception:
             return "unknown"
+
+    def record_denied_observation_resource(self, request):
+        """Count resource types by frame role without retaining request identifiers."""
+        owner, resource = "unattributed", "other"
+        try:
+            kind = request.resource_type
+            if kind in DIAGNOSTIC_RESOURCE_TYPES:
+                resource = kind
+            frame = request.frame
+            if frame.page is not self.trigger_page:
+                owner = "other_page"
+            elif frame.parent_frame is None:
+                owner = "trigger_main_frame"
+            elif verification_frame_candidate(frame):
+                owner = "trigger_candidate_frame"
+            else:
+                owner = "trigger_other_frame"
+        except Exception:
+            pass  # A request frame can detach or be unavailable during abort.
+        counts = self.denied_observation_resources.setdefault(owner, {})
+        counts[resource] = counts.get(resource, 0) + 1
 
     def request_denial_summary(self):
         return {stage: {kind: dict(counts) for kind, counts in kinds.items()}

@@ -285,6 +285,7 @@ def test_saved_detail_then_overlay_gates_requests_and_observes_cross_origin_fram
     root = "https://www.goofish.com"
     detail_api = f"{root}/h5/mtop.taobao.idle.pc.detail/1.0/"
     frame_url = "https://captcha-private-host.alicdn.com/_____tmd_____/punish?secret=private-query"
+    frame_script = "https://captcha-private-host.alicdn.com/private-resource.js"
     source_task = f"shopping-monitor-{monitor['id']}"
 
     async def run():
@@ -309,7 +310,8 @@ def test_saved_detail_then_overlay_gates_requests_and_observes_cross_origin_fram
                     frame_admitted.set()
                     await release_frame.wait()
                     try:
-                        body = ("<p>Private fixture content</p>" if scenario == "no_marker"
+                        body = (f'<p>Private fixture content</p><script src="{frame_script}"></script>'
+                                if scenario == "no_marker"
                                 else '<p>Please verify you are human</p><div class="nc_scale">Slide</div>')
                         await route.fulfill(content_type="text/html", body=body)
                     except Exception:
@@ -376,8 +378,15 @@ def test_saved_detail_then_overlay_gates_requests_and_observes_cross_origin_fram
             diagnostics = events[0]["frame_diagnostics"]
             trace = diagnostics["events"]
             denials = events[0]["request_denials"]["observing"]
+            resources = {"trigger_main_frame": {"fetch": len(API_KINDS)}}
+            subresources = len(API_KINDS)
+            if scenario == "no_marker":
+                resources["trigger_candidate_frame"] = {"script": 1}
+                subresources += 1
+                assert frame_script not in requests
+            assert safety.denied_observation_resources == resources
             assert denials["non_navigation"] == {
-                "attempts": len(API_KINDS), "aborted": len(API_KINDS), "abort_failed": 0, "abort_cancelled": 0}
+                "attempts": subresources, "aborted": subresources, "abort_failed": 0, "abort_cancelled": 0}
             if scenario in {"admitted", "no_marker"}:
                 sample = next(row for row in trace if row["id"] == diagnostics["decisive_sample_id"])
                 assert sample["visible"] and sample["document_ready_state"] in {"interactive", "complete"}
