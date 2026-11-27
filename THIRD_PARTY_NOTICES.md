@@ -1,5 +1,13 @@
 # Third-party notices
 
+## Bundled ai-goofish-monitor runtime
+
+SecondPick ships the collection entry point and its Python imports from
+[Usagi-org/ai-goofish-monitor, commit `f85d140b6b45029d9a0925feb96dad733b41396d`](https://github.com/Usagi-org/ai-goofish-monitor/tree/f85d140b6b45029d9a0925feb96dad733b41396d).
+The source file list and hashes are in `src/shopping_agent/_goofish_runtime/secondpick-source.json`.
+Copyright (c) 2025 dingyufei615. The complete MIT license ships in
+`src/shopping_agent/_goofish_runtime/LICENSE`.
+
 ## ai-goofish-monitor failure guard
 
 The following files derive from [Usagi-org/ai-goofish-monitor](https://github.com/Usagi-org/ai-goofish-monitor), commit `77f8d75869acd65f9dba72731b95c7c49ea67bdf`:

@@ -1,0 +1,5 @@
+include THIRD_PARTY_NOTICES.md
+include config/default.toml
+include docs/user-guide.md docs/account-risk.md
+include requirements/monitor-engine.txt requirements/monitor-engine-windows-py312.lock.txt
+include scripts/setup_monitor.py

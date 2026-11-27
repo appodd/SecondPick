@@ -68,7 +68,9 @@ AI 研究需要本机可用的 Codex CLI；可以用 `codex login status` 检查
 
 ### 准备独立采集环境
 
-以下同一入口用于首次安装和后续修复。应用元数据要求 Python 3.9+，统一准备程序要求 **3.11+**；推荐 Windows Python **3.12**，以匹配仓库提供的锁定依赖。需要 Git 和网络访问 GitHub、PyPI 与 Playwright 浏览器下载服务。
+以下同一入口用于首次安装和后续修复。应用元数据要求 Python 3.9+，统一准备程序要求 **3.11+**。推荐 Windows Python **3.12**，以匹配仓库提供的锁定依赖。依赖和浏览器安装需要访问 PyPI 和 Playwright 浏览器下载服务。Git 仅用于检查仍指向旧引擎 checkout 的安装。
+
+如果通过 wheel 安装，在用于启动工作台的目录运行 `shopping-agent-setup-monitor`，再从同一目录启动 `shopping-agent-web`。wheel 已包含引擎和依赖清单，命令支持下述相同的 `--config`、`--root`、`--venv` 和 `--check-only` 参数。
 
 如果已存在引擎目录、本地配置或正在运行的服务，先核对版本、路径和数据；不要重复克隆、覆盖配置或同时启动第二个实例。
 
@@ -78,7 +80,7 @@ python scripts/setup_monitor.py
 shopping-agent-web
 ```
 
-程序自动获取 `SUPPORTED_REVISION` 指定的引擎版本到 `data/research/ai-goofish-monitor`，创建或复用 `.monitor-venv`，安装配套依赖和用户级 Playwright Chromium，执行依赖、控制流程及浏览器探测。首次生成的配置选择 `browser_channel = "chromium"`，无需安装系统 Chrome；旧配置未指定该项时保留原有系统 Chrome 路线。不会修改上游源码，不启动真实登录、采集或模型请求。
+程序把 SecondPick 随附的引擎源码复制并校验到 `data/research/ai-goofish-monitor`，创建或复用 `.monitor-venv`，安装配套依赖和用户级 Playwright Chromium，再检查依赖、控制流程及浏览器。首次生成的配置使用 `browser_channel = "chromium"`，旧配置未指定该项时继续使用系统 Chrome。准备过程不会启动真实登录、采集或模型请求。
 
 应用登录浏览器使用项目 Python 环境中的 Playwright，采集浏览器使用 `.monitor-venv` 中的 Playwright，两者版本可能不同。统一程序分别准备两者所需的 Chromium，标准流程无需再手动执行浏览器安装；已有配置显式指定 Chrome 或 Edge 时，仍须保证对应浏览器可用。
 
@@ -92,7 +94,7 @@ shopping-agent-web --config config/my-install.local.toml
 
 ### 失败重试与已有环境修复
 
-停止服务后重复运行同一准备命令即可修复缺失依赖、重新准备浏览器及检查环境。已完成的引擎 checkout 会复用，不重复获取；源码下载中断会保留本程序拥有的暂存目录供下次继续。未知目录、用户修改、未跟踪文件、版本不匹配及不同 Python 版本的现有环境会停止并明确提示，不自动 reset、删除或覆盖。
+停止服务后重复运行同一准备命令即可修复缺失依赖、重新准备浏览器及检查环境。程序会复用已校验的引擎目录，包括版本匹配且干净的旧 Git checkout。如果旧配置指向的引擎目录已经缺失，程序会用随附源码重建该路径，保留原配置。源码复制中断后可再次运行同一命令。遇到未知目录、本地修改或版本冲突时，程序保留现场并报告原因。
 
 默认安装在原项目环境中执行：
 

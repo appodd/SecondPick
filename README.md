@@ -228,13 +228,15 @@ https://github.com/appodd/SecondPick 获取项目。
 | --- | --- |
 | 主要验证环境 | Windows 10/11、PowerShell |
 | Python | 推荐 Python 3.12 |
-| Git 与网络 | 统一准备程序通过 Git 获取固定版本引擎，并下载依赖与浏览器 |
+| 网络 | 安装 Python 依赖和 Playwright 浏览器时需要联网 |
 | 浏览器 | 统一准备程序安装用户级 Playwright Chromium，供登录和采集使用；无需系统级安装 Chrome |
 | Node.js | 已包含前端构建产物，直接运行不需要；修改前端时按锁文件准备 |
 | AI 驱动 | 仅在使用 AI 整理、研究或追问时需要准备 Codex CLI 与认证 |
 | 视觉模型 | 两种模式均可跳过，不是完成引导或文字研究的必备条件 |
 
-补充兼容性说明：应用在 [pyproject.toml](pyproject.toml) 中声明 Python 3.9+；[独立采集环境安装脚本](scripts/setup_monitor.py)要求 3.11+，Windows Python 3.12 使用仓库提供的[锁定依赖](requirements/monitor-engine-windows-py312.lock.txt)。其他版本仍需通过实际依赖安装与引擎检查，不表示均已完成验证。
+补充兼容性说明：应用在 [pyproject.toml](pyproject.toml) 中声明 Python 3.9+，采集环境准备命令要求 3.11+。Windows Python 3.12 使用随包分发的[锁定依赖](src/shopping_agent/_monitor_setup/monitor-engine-windows-py312.lock.txt)。其他版本的就绪情况以实际环境检查为准。
+
+从 wheel 安装后，在用于启动工作台的目录运行 `shopping-agent-setup-monitor`，再从同一目录启动 `shopping-agent-web`。源码发布包还提供下文使用的 `python scripts/setup_monitor.py`。
 
 #### 1. 安装应用、准备采集环境并启动
 
@@ -250,7 +252,7 @@ python scripts/setup_monitor.py
 shopping-agent-web
 ```
 
-准备程序会获取固定版本的闲鱼引擎、创建独立采集环境、安装锁定依赖和浏览器，并在检查通过后生成本地配置。普通启动命令自动使用该配置，无需记忆额外参数；不会登录、创建监控任务、启动采集或调用模型。Git 和网络须可用；失败时按终端报告的阶段处理后可重复执行。
+准备程序使用 SecondPick 随附的固定版本闲鱼引擎，创建独立采集环境，安装锁定依赖和浏览器，并在检查通过后生成本地配置。首次安装引擎无需访问上游 GitHub，安装 Python 依赖和浏览器仍需联网。普通启动命令自动使用该配置。准备过程不会登录、创建监控任务或调用模型。
 
 应用登录浏览器与独立采集浏览器可能使用不同版本的 Playwright；统一程序会分别准备所需的 Chromium，无需用户单独安装。
 

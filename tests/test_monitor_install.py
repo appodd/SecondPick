@@ -5,56 +5,91 @@ import sys
 
 import pytest
 
-from scripts import setup_monitor as setup
-from shopping_agent.config import load_config
+from shopping_agent import monitor_install as setup
+from shopping_agent.config import AppConfig, MonitorEngineConfig, load_config
+from shopping_agent.monitor_engine import EngineError, GoofishEngine
 from shopping_agent.service_lease import ServiceLease
 
 
 def local_engine(tmp_path, monkeypatch):
-    upstream = tmp_path / 'upstream'
+    upstream = tmp_path / 'legacy-engine'
     upstream.mkdir()
     subprocess.run(['git', 'init', '--quiet', str(upstream)], check=True)
     (upstream / 'src').mkdir()
     (upstream / 'src/scraper.py').write_text('# synthetic engine\n')
     subprocess.run(['git', '-C', str(upstream), 'add', '.'], check=True)
     subprocess.run(['git', '-C', str(upstream), '-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'fixture'], check=True)
-    revision = setup.git(upstream, 'rev-parse', 'HEAD')
-    monkeypatch.setattr(setup, 'ENGINE_URL', str(upstream))
-    monkeypatch.setattr(setup, 'SUPPORTED_REVISION', revision)
-    return upstream, revision
+    monkeypatch.setattr(setup, 'SUPPORTED_REVISION', setup.git(upstream, 'rev-parse', 'HEAD'))
+    return upstream
 
 
-def test_fetch_pins_revision_and_reuses_without_network(tmp_path, monkeypatch):
-    _, revision = local_engine(tmp_path, monkeypatch)
+def test_bundled_install_and_worker_preflight_need_no_git(tmp_path, monkeypatch):
     target = tmp_path / 'engine'
+    monkeypatch.setattr(subprocess, 'run', lambda *a, **kw: pytest.fail('bundled engine must not invoke Git'))
     setup.prepare_source(target)
-    assert setup.git(target, 'rev-parse', 'HEAD') == revision
-    monkeypatch.setattr(setup, 'run', lambda command, **kw: pytest.fail('must not fetch') if 'fetch' in command else subprocess.check_output(command, text=True).strip())
+    assert (target / 'LICENSE').read_bytes() == (setup.BUNDLED_SOURCE / 'LICENSE').read_bytes()
+    assert not (target / '.git').exists()
+    assert GoofishEngine(AppConfig(monitor_engine=MonitorEngineConfig(enabled=True, root=target))).preflight() == target
     setup.prepare_source(target)
 
 
-def test_failed_fetch_resumes_owned_checkout(tmp_path, monkeypatch):
-    local_engine(tmp_path, monkeypatch)
+def test_interrupted_bundle_copy_can_retry_without_a_partial_install(tmp_path, monkeypatch):
     target = tmp_path / 'engine'
-    original = setup.run
-    def fail(command, **kwargs):
-        if 'fetch' in command:
-            raise subprocess.CalledProcessError(1, command)
-        return original(command, **kwargs)
-    monkeypatch.setattr(setup, 'run', fail)
-    with pytest.raises(subprocess.CalledProcessError):
-        setup.prepare_source(target)
+    original = setup.shutil.copyfile
+
+    def fail(source, target):
+        if source.name == setup.SOURCE_MANIFEST:
+            raise OSError('interrupted')
+        return original(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(setup.shutil, 'copyfile', fail)
+        with pytest.raises(OSError, match='interrupted'):
+            setup.prepare_source(target)
     assert not target.exists()
-    monkeypatch.setattr(setup, 'run', original)
     setup.prepare_source(target)
-    setup.validate_checkout(target)
+    setup.validate_bundled_source(target)
+
+
+@pytest.mark.parametrize('relative, contents', [
+    ('src/scraper.py', b'modified'),
+    ('src/__pycache__/scraper.cpython-312.pyc', b'unexpected bytecode'),
+    ('secondpick-source.json', b'{}'),
+    ('secondpick-source.json', None),
+])
+def test_changed_bundle_is_preserved_and_cannot_start(tmp_path, monkeypatch, relative, contents):
+    target = tmp_path / 'engine'
+    setup.prepare_source(target)
+    changed = target / relative
+    if contents is None:
+        changed.unlink()
+    else:
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        changed.write_bytes(contents)
+    monkeypatch.setattr(subprocess, 'run', lambda *a, **kw: pytest.fail('invalid bundled engine must not invoke Git'))
+    with pytest.raises(setup.SetupError):
+        setup.prepare_source(target)
+    with pytest.raises(EngineError, match='engine_version_unsupported'):
+        GoofishEngine(AppConfig(monitor_engine=MonitorEngineConfig(enabled=True, root=target))).preflight()
+    assert (changed.read_bytes() if changed.exists() else None) == contents
+
+
+def test_existing_legacy_checkout_is_reused_without_fetch(tmp_path, monkeypatch):
+    target = local_engine(tmp_path, monkeypatch)
+    original = setup.run
+
+    def local_only(command, **kwargs):
+        assert command[0] == 'git' and command[3] in {'rev-parse', 'status'}
+        return original(command, **kwargs)
+
+    monkeypatch.setattr(setup, 'run', local_only)
+    setup.prepare_source(target)
+    assert (target / '.git').is_dir()
 
 
 @pytest.mark.parametrize('change', ['tracked', 'untracked', 'revision'])
-def test_existing_changes_and_wrong_versions_are_preserved(tmp_path, monkeypatch, change):
-    local_engine(tmp_path, monkeypatch)
-    target = tmp_path / 'engine'
-    setup.prepare_source(target)
+def test_existing_legacy_changes_and_wrong_versions_are_preserved(tmp_path, monkeypatch, change):
+    target = local_engine(tmp_path, monkeypatch)
     if change == 'tracked':
         (target / 'src/scraper.py').write_text('user work')
     elif change == 'untracked':
@@ -65,7 +100,6 @@ def test_existing_changes_and_wrong_versions_are_preserved(tmp_path, monkeypatch
     with pytest.raises(setup.SetupError):
         setup.prepare_source(target)
     assert before == {p.relative_to(target): p.read_bytes() for p in target.rglob('*') if p.is_file() and '.git' not in p.parts}
-
 
 def test_unknown_source_and_environment_are_not_overwritten(tmp_path):
     unknown = tmp_path / 'unknown'
@@ -95,7 +129,6 @@ def test_check_only_missing_source_is_read_only(tmp_path, monkeypatch):
 def test_success_generates_config_and_repeat_preserves_user_settings(tmp_path, monkeypatch):
     repo = repository(tmp_path)
     calls = []
-    monkeypatch.setattr(setup, 'prepare_source', lambda root: calls.append(root))
     monkeypatch.setattr(setup, 'prepare_python', lambda directory: Path(sys.executable))
     monkeypatch.setattr(setup, 'run', lambda command, **kw: calls.append(command))
     monkeypatch.setattr(setup, 'check_monitor_environment', lambda cfg: {'ready': True, 'checks': []})
@@ -103,12 +136,36 @@ def test_success_generates_config_and_repeat_preserves_user_settings(tmp_path, m
     output = repo / 'config/monitor.local.toml'
     config = load_config(output)
     assert config.monitor_engine.enabled and config.monitor_engine.browser_channel == 'chromium'
+    assert (config.monitor_engine.root / setup.SOURCE_MANIFEST).is_file()
     assert config.database_path == Path('data/test.sqlite')
     assert any(isinstance(c, list) and c[-2:] == ['install', 'chromium'] for c in calls)
     saved = output.read_bytes().replace(b'enabled = true', b'enabled = false')
     output.write_bytes(saved)
     assert setup.main([], repository=repo) == 0
     assert output.read_bytes() == saved
+    engine = config.monitor_engine.root
+    archive = engine.rename(engine.with_name('engine-previous'))
+    assert setup.main([], repository=repo) == 0
+    assert output.read_bytes() == saved
+    assert (engine / setup.SOURCE_MANIFEST).read_bytes() == (archive / setup.SOURCE_MANIFEST).read_bytes()
+
+
+def test_installed_command_prepares_a_fresh_directory_without_a_source_checkout(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(setup, 'prepare_python', lambda directory: Path(sys.executable))
+    monkeypatch.setattr(setup, 'check_monitor_environment', lambda cfg: {'ready': True, 'checks': []})
+    calls = []
+    monkeypatch.setattr(setup, 'run', lambda command, **kwargs: calls.append(command))
+
+    assert setup.main([]) == 0
+    config = load_config(Path('config/monitor.local.toml'))
+    assert config.safety == AppConfig().safety
+    assert config.monitor_engine.enabled and config.monitor_engine.browser_channel == 'chromium'
+    setup.validate_bundled_source(config.monitor_engine.root)
+    install = next(command for command in calls if '-r' in command)
+    requirements = Path(install[-1])
+    assert requirements.parent == setup.SETUP_ASSETS and requirements.is_file()
+    assert not Path('config/default.toml').exists()
 
 
 def test_failed_probe_does_not_publish_config(tmp_path, monkeypatch):
@@ -147,9 +204,12 @@ def test_legacy_browser_choice_is_not_replaced(tmp_path, monkeypatch):
 
 def test_browser_preparation_keeps_other_installations_cache(monkeypatch):
     commands = []
+    monkeypatch.setenv('PYTHONPATH', 'other-application')
+    monkeypatch.setenv('PYTHONHOME', 'other-python')
     def process(command, **kwargs):
         commands.append(command)
         assert kwargs['env']['PLAYWRIGHT_SKIP_BROWSER_GC'] == '1'
+        assert not {'PYTHONPATH', 'PYTHONHOME'} & kwargs['env'].keys()
         return subprocess.CompletedProcess(command, 0)
     monkeypatch.setattr(setup.subprocess, 'run', process)
     setup.run(['python', '-m', 'playwright', 'install', 'chromium'])

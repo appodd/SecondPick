@@ -51,7 +51,7 @@ def collection_environment():
             "APPDATA", "HOME", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "PLAYWRIGHT_BROWSERS_PATH", "LANG", "LC_ALL"}
     env = {k: v for k, v in os.environ.items() if k.upper() in keys}
     env.update(RUN_HEADLESS="true", SKIP_AI_ANALYSIS="true", AI_DEBUG_MODE="false",
-               ACCOUNT_ROTATION_ENABLED="false", PROXY_ROTATION_ENABLED="false", PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+               ACCOUNT_ROTATION_ENABLED="false", PROXY_ROTATION_ENABLED="false", PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1", PYTHONDONTWRITEBYTECODE="1")
     return env
 
 

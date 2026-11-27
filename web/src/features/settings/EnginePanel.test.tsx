@@ -13,8 +13,8 @@ it('explains a fresh installation and exposes preparation instructions without e
   expect(screen.getByText('采集引擎尚未安装')).toBeVisible();
   expect(screen.getByText('未安装')).toBeVisible();
   expect(screen.queryByText('引擎版本兼容性')).toBeNull();
-  expect(screen.getByText('python scripts/setup_monitor.py')).toBeVisible();
-  expect(screen.getByText(/先停止当前工作台/)).toBeVisible();
+  expect(screen.getByText('shopping-agent-setup-monitor')).toBeVisible();
+  expect(screen.getByText(/先停止工作台/)).toBeVisible();
   expect(screen.getByRole('link', { name: '完整安装与修复说明' })).toHaveAttribute('href', expect.stringContaining('user-guide.md'));
   expect(mutate).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: '检查采集引擎环境' }));

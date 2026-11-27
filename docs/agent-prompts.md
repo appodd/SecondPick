@@ -28,8 +28,8 @@
 检查系统、Python、浏览器、端口及虚拟环境，根据实际状态规划并执行必要安装，
 优先使用现有兼容环境。区分“网页工作台可启动”和“真实采集已就绪”。
 首次安装使用 Python 3.12 创建项目环境并安装应用，再运行 python scripts/setup_monitor.py。
-由统一程序获取固定版本引擎、准备独立 Python 依赖、应用登录与采集浏览器，
-执行环境检查并生成启动配置，不让用户手动 clone 外部引擎、checkout 或拼接独立环境。
+用统一程序安装随 SecondPick 分发的固定版本引擎，准备独立 Python 依赖和登录、采集所需的浏览器，
+再检查环境并生成启动配置。
 准备成功后在仓库根目录运行 shopping-agent-web start，用 shopping-agent-web status 核对托管状态；
 不要把长期运行的服务仅留在临时命令会话中。默认自动读取本地监控配置。
 已有显式自定义配置时先核对原启动方式和数据位置，不擅自切换。
@@ -146,9 +146,8 @@ Inspect the OS, Python, browser, ports, and environments; plan and execute the n
 installation using compatible existing resources. Distinguish a working web interface
 from real collection readiness. For a new installation, use Python 3.12 to create the
 project environment and install the app, then run python scripts/setup_monitor.py.
-Let that program fetch the pinned engine, prepare isolated Python dependencies and both
-login and collection browsers, check the environment, and generate startup configuration.
-Do not make the user manually clone or check out the external engine or assemble its environment.
+Use that program to install the engine shipped with SecondPick, prepare isolated Python dependencies
+and both browsers, check the environment, and generate startup configuration.
 After success, run shopping-agent-web start from the repository root and verify with
 shopping-agent-web status; do not leave long-running operation dependent on a temporary command session.
 Generated local monitoring configuration is loaded automatically. Preserve existing explicit custom configuration,

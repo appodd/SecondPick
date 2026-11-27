@@ -22,9 +22,9 @@ from shopping_agent.monitor_diagnostics import MonitorDiagnostics, retention_sta
 from shopping_agent.browser.monitor_auth import load_monitor_login
 from shopping_agent.goofish_browser import CredentialError, collection_environment
 from shopping_agent.monitor_logs import ConsoleLog, ROUND, monitor_directory
+from shopping_agent.monitor_source import SUPPORTED_REVISION, SOURCE_MANIFEST, validate_bundled_source
 from shopping_agent.workbench_lifecycle import emit as lifecycle_event, exception_fields
 
-SUPPORTED_REVISION = "f85d140b6b45029d9a0925feb96dad733b41396d"
 # Accept older outcomes that embedded the bounded trace, while keeping file IO bounded.
 MAX_WORKER_OUTCOME_BYTES = 32 * 1024
 MAX_SYNC_ATTEMPTS = 3
@@ -231,6 +231,14 @@ class GoofishEngine:
         if cfg.state_file is not None and not cfg.state_file.is_file():
             raise EngineError("login_required")
         root = cfg.root.resolve()
+        if (root / SOURCE_MANIFEST).exists() or (root / SOURCE_MANIFEST).is_symlink():
+            try:
+                validate_bundled_source(root)
+            except (OSError, ValueError):
+                raise EngineError("engine_version_unsupported") from None
+            return root
+        if not (root / ".git").exists():
+            raise EngineError("engine_version_unsupported")
         try:
             kwargs = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
             revision = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"],

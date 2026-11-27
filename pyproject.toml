@@ -21,6 +21,7 @@ vision = ["httpx>=0.27.0", "Pillow>=10.0.0"]
 shopping-agent = "shopping_agent.cli:main"
 shopping-agent-web = "shopping_agent.web.cli:main"
 shopping-agent-import-goofish = "shopping_agent.goofish_import:main"
+shopping-agent-setup-monitor = "shopping_agent.monitor_install:main"
 
 [build-system]
 requires = ["setuptools>=69", "wheel"]
@@ -31,6 +32,8 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "shopping_agent.web" = ["static/*", "static/assets/*"]
+"shopping_agent._goofish_runtime" = ["LICENSE", "secondpick-source.json"]
+"shopping_agent" = ["_monitor_setup/*.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

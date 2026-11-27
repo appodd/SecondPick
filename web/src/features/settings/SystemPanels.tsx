@@ -134,9 +134,9 @@ export function EnginePanel({ system }: { system: SystemState }) {
     <p>{t(system.states.collection.detail)}</p><p>{t("最近环境检查：")}{checked?.checked_at ? new Date(checked.checked_at).toLocaleString() : t("尚无结果")}</p>
     {checked?.checks.map(check => <div className="ss-row" key={check.code}><div><b>{({ configuration: t("引擎配置"), source: t("引擎安装"), revision: t("引擎版本兼容性"), python: t("Python 环境"), dependencies: t("采集依赖"), control_flow: t("采集控制流程"), browser: t("浏览器启动"), probe: t("探测进程") } as Record<string, string>)[check.code] ?? check.code}</b>{!check.ok ? <p>{engineCheckGuidance[check.code]?.detail}</p> : null}</div><ObservedServiceBadge system={system} source="engine" state={{ label: check.ok ? "通过" : check.code === 'source' ? "未安装" : "未通过", tone: system.engine.isError ? "unknown" : check.ok ? "good" : "warn", detail: "" }} /></div>)}
     <details open={!system.engine.isError && !checked?.ready} className="ss-notice neutral"><summary>{t("安装或修复采集环境")}</summary>
-      <p>{t("先停止当前工作台，在仓库根目录激活项目 Python 环境，然后运行：")}</p>
-      <pre><code>python scripts/setup_monitor.py</code></pre>
-      <p>{t("程序会获取固定版本引擎、准备独立依赖与用户级浏览器，并检查环境。已有配置与数据会保留；如遇本地修改或版本冲突，按终端提示处理，不要直接重置目录。")}</p>
+      <p>{t("先停止工作台，在平时启动工作台的目录运行以下命令。")}</p>
+      <pre><code>shopping-agent-setup-monitor</code></pre>
+      <p>{t("程序会安装 SecondPick 随附的引擎、准备独立依赖和浏览器，并检查环境。遇到本地修改或版本冲突时，请按终端提示处理。")}</p>
       <p>{t("成功后运行")}{" "}<code>shopping-agent-web</code>{t("，再回到这里检查。显式使用自定义配置启动的用户需核对原配置；安装不会创建任务、登录闲鱼或启动真实采集。")}</p>
       <a href="https://github.com/appodd/SecondPick/blob/main/docs/user-guide.md#准备独立采集环境" target="_blank" rel="noreferrer">{t("完整安装与修复说明")}</a>
     </details>
