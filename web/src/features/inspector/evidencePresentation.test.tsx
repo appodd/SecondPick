@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ListingEvidence, SellerFields, TaskDetail } from "../../api/types";
 import type { ProjectOverview } from "../../api/projectClient";
@@ -46,6 +46,27 @@ describe("evidence availability and selection semantics", () => {
     expect(screen.getByText("自用机器，屏幕有划痕")).toBeVisible();
     expect(screen.getByText(/详情中的卖家自述/)).toBeVisible(); expect(screen.queryByText("None")).toBeNull();
     expect(screen.getByText(/详情属性未独立验证/)).toBeVisible();
+  });
+  it("shows saved API details with their source even when no page snapshot exists", () => {
+    render(<ListingEvidencePanel evidence={{
+      ...evidence, search_description: "搜索卡片简介", search_description_status: "distinct",
+      monitor_evidence: { fields: { monitor_detail: { 商品描述: "卖家称正常使用", 商品属性: { 内存: "16GB", 空字段: "None" } } } },
+    }} />);
+    const details = within(screen.getByRole("region", { name: "商品详细信息" }));
+    expect(details.getByText("已保存接口详情")).toBeVisible();
+    expect(details.getByText("卖家称正常使用")).toBeVisible();
+    expect(details.getByText(/闲鱼详情接口 · 卖家自述.*未独立核实/)).toBeVisible();
+    expect(details.getByText("16GB")).toBeVisible();
+    expect(details.queryByText("尚未采集详情")).not.toBeInTheDocument();
+    expect(details.queryByText("搜索卡片简介")).not.toBeInTheDocument();
+    expect(details.queryByText("空字段")).not.toBeInTheDocument();
+  });
+  it("does not label a saved cover link as API details", () => {
+    render(<ListingEvidencePanel evidence={{
+      ...evidence, monitor_evidence: { fields: { monitor_detail: { 商品主图链接: "https://img.alicdn.com/cover.jpg" } } },
+    }} />);
+    expect(screen.getByText("尚未采集详情")).toBeVisible();
+    expect(screen.queryByText("已保存接口详情")).not.toBeInTheDocument();
   });
   it("distinguishes blocked access from an unattempted detail capture", () => {
     const { rerender } = render(<ListingEvidencePanel evidence={evidence} />);

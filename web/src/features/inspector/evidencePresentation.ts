@@ -29,9 +29,9 @@ export function sellerFacts(fields: SellerFields) {
   });
 }
 
-export function productQuestions(evidence: ListingEvidence) {
+export function productQuestions(evidence: ListingEvidence, hasAttributes: boolean) {
   const questions: string[] = [];
   if (!evidenceText(evidence.search_condition)) questions.push("向卖家确认成色与瑕疵");
-  if (!Object.values(evidence.detail?.attributes ?? {}).some(value => evidenceText(value) !== null)) questions.push("向卖家确认关键规格与配件");
+  if (!hasAttributes) questions.push("向卖家确认关键规格与配件");
   return questions;
 }

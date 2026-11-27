@@ -342,6 +342,7 @@ export interface CandidateCheckPage {
 export interface CheckChange { expected_revision_id: number; state: CheckState; statement_id?: number; statement_revision_id?: number; note?: string }
 
 export interface ListingEvidence extends CandidateSummary {
+  monitor_evidence?: { fields?: { monitor_detail?: Record<string, unknown> } } | null;
   user_statements?: { id: number; source_message_id: number; kind: "seller_reply" | "user_observation";
     statement_text: string; independently_verified: boolean; created_at: string }[];
   user_statement_count?: number; user_statements_truncated?: boolean;

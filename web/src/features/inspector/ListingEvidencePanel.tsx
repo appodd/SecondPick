@@ -16,6 +16,14 @@ import { VisualEvidence } from "./VisualEvidence";
 import { useProjectAgent } from "../projects/ProjectAgent";
 import { visualQuestionScope } from "./visualQuestion";
 
+function savedAttributes(raw: unknown) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
+  return Object.entries(raw).flatMap(([key, value]) => {
+    const text = evidenceText(value);
+    return text === null ? [] : [{ key, value: text }];
+  });
+}
+
 export function ListingEvidencePanel({ evidence, onClose, taskId, imageUrls = [], imagesComplete = false, project, task, sellerResearch, marketReference, beforeQuestion, supplemental = false }: {
   evidence: ListingEvidence; onClose?: () => void; taskId?: number; imageUrls?: string[]; imagesComplete?: boolean;
   project?: ProjectOverview; task?: TaskDetail; sellerResearch?: ReactNode; marketReference?: () => void;beforeQuestion?:()=>void;
@@ -24,12 +32,20 @@ export function ListingEvidencePanel({ evidence, onClose, taskId, imageUrls = []
   useLocale();
   const [expandedTitle, setExpandedTitle] = useState<number>();
   const agent = useProjectAgent();
-  const questions = productQuestions(evidence);
-  const attributes = Object.entries(evidence.detail?.attributes ?? {}).flatMap(([key, raw]) => {
-    const value = evidenceText(raw); return value !== null ? [{ key, value }] : [];
-  });
+  const monitorDetail = evidence.monitor_evidence?.fields?.monitor_detail;
+  const monitorAttributes = savedAttributes(monitorDetail?.商品属性);
+  const pageAttributes = savedAttributes(evidence.detail?.attributes);
+  const attributes = pageAttributes.length ? pageAttributes : monitorAttributes;
+  const attributesFromMonitor = pageAttributes.length === 0 && monitorAttributes.length > 0;
+  const questions = productQuestions(evidence, attributes.length > 0);
   const configurations = attributes.filter(item => /品牌|型号|处理器|内存|容量|存储|硬盘|尺寸/.test(item.key)).slice(0, 4);
-  const description = evidenceText(evidence.detail?.description) ?? (evidence.search_description_status === "distinct" ? evidenceText(evidence.search_description) : null);
+  const pageDescription = evidenceText(evidence.detail?.description);
+  const monitorDescription = evidenceText(monitorDetail?.商品描述);
+  const description = pageDescription ?? monitorDescription ?? (evidence.search_description_status === "distinct" ? evidenceText(evidence.search_description) : null);
+  const descriptionSource = pageDescription ? "来源：已保存商品详情中的卖家自述"
+    : monitorDescription ? "闲鱼详情接口 · 卖家自述" : "来源：已保存搜索卡片中的商品描述";
+  const hasMonitorDetail = monitorDescription !== null || monitorAttributes.length > 0;
+  const displayStatus = evidence.detail_status === "not_captured" && hasMonitorDetail ? "monitor_detail" : evidence.detail_status;
   const statements = evidence.user_statements ?? [];
   const price = evidenceText(evidence.price_text);
   const priceLabel = evidence.current_quote && !evidence.current_quote.valid ? "价格待确认" : price ? (/^\d+(\.\d+)?$/.test(price) ? `¥${price}` : price) : evidence.price_value !== null && Number.isFinite(evidence.price_value) ? `¥${evidence.price_value.toLocaleString("zh-CN")}` : "价格待确认";
@@ -45,7 +61,7 @@ export function ListingEvidencePanel({ evidence, onClose, taskId, imageUrls = []
       <strong className="le-price">{priceLabel}</strong><p className="muted">{t("商品 #")}{evidence.listing_id}</p>
       <div className="le-meta">{[evidenceText(evidence.location), evidenceText(evidence.search_condition), evidenceText(evidence.seller_name) ? t("卖家：{0}", [evidenceText(evidence.seller_name)]) : null].filter(Boolean).map((value, index) => <span key={index}>{value}</span>)}</div>
       {configurations.length ? <dl className="inspector-facts le-configuration">{configurations.map(item => <div key={item.key}><dt>{item.key}</dt><dd>{item.value}</dd></div>)}</dl> : <p className="muted">{t("关键规格尚待确认，不能仅凭标题认定配置。")}</p>}
-      {configurations.length ? <p className="muted">{t("配置来自商品页面中的已保存属性，是否与实物一致仍需核实。")}</p> : null}
+      {configurations.length ? <p className="muted">{t(attributesFromMonitor ? "配置来自闲鱼详情接口，是否与实物一致仍需核实。" : "配置来自商品页面中的已保存属性，是否与实物一致仍需核实。")}</p> : null}
       <a href={evidence.url} rel="noreferrer" target="_blank">{t("打开原始商品链接 ↗")}</a>
       {marketReference ? <button onClick={marketReference}>{t("查看行情参考")}</button> : null}
     </div>
@@ -57,11 +73,11 @@ export function ListingEvidencePanel({ evidence, onClose, taskId, imageUrls = []
     {!supplemental && questions.length ? <section className="inspector-block"><h3>{t("建议向卖家确认")}</h3><ul className="compact-list">{questions.map(question => <li key={question}>{question}</li>)}</ul><p className="muted">{t("信息待核实，不代表商品不合格。")}</p></section> : null}
     {taskId !== undefined ? <CandidateChecks key={`${taskId}:${evidence.listing_id}`} taskId={taskId} listingId={evidence.listing_id} /> : null}
 
-    <section className="inspector-block" aria-label={t("商品详细信息")}><div className="le-section-heading"><h3>{t("商品详细信息")}</h3><EvidenceStatus status={evidence.detail_status} /></div>
-      {description ? <><h4>{t("商品描述")}</h4><p className="message-content le-description">{description}</p><p className="evidence-disclaimer">{evidenceText(evidence.detail?.description) ? t("来源：已保存商品详情中的卖家自述") : t("来源：已保存搜索卡片中的商品描述")}{t("，未独立核实。")}</p></>
-        : <p className="le-empty">{evidence.detail_status === "blocked" ? t("详情访问未成功，当前没有可用的商品描述。") : evidence.detail_status === "not_captured" ? t("尚未采集到有效商品详情，可先查看原始链接或审查补抓范围。") : t("已有详情采集记录，但没有可展示的描述文本。")}</p>}
-      {attributes.length ? <><h4>{t("页面中的商品属性")}</h4><dl className="inspector-facts">{attributes.map(item => <div key={item.key}><dt>{item.key}</dt><dd>{item.value}</dd></div>)}</dl>
-        <p className="evidence-disclaimer">{t("来源：")}{sourceLabel(evidence.detail?.attributes_source ?? evidence.detail?.evidence_source)} · {evidence.detail?.independently_verified ? t("接口标注已独立核验；核验范围以保存证据为准。") : t("详情属性未独立验证。")}</p></> : null}
+    <section className="inspector-block" aria-label={t("商品详细信息")}><div className="le-section-heading"><h3>{t("商品详细信息")}</h3><EvidenceStatus status={displayStatus} /></div>
+      {description ? <><h4>{t("商品描述")}</h4><p className="message-content le-description">{description}</p><p className="evidence-disclaimer">{t(descriptionSource)}{t("，未独立核实。")}</p></>
+        : <p className="le-empty">{displayStatus === "blocked" ? t("详情访问未成功，当前没有可用的商品描述。") : displayStatus === "not_captured" ? t("尚未采集到有效商品详情，可先查看原始链接或审查补抓范围。") : t("已有详情采集记录，但没有可展示的描述文本。")}</p>}
+      {attributes.length ? <><h4>{t(attributesFromMonitor ? "商品属性" : "页面中的商品属性")}</h4><dl className="inspector-facts">{attributes.map(item => <div key={item.key}><dt>{item.key}</dt><dd>{item.value}</dd></div>)}</dl>
+        <p className="evidence-disclaimer">{t("来源：")}{attributesFromMonitor ? t("闲鱼详情接口") : sourceLabel(evidence.detail?.attributes_source ?? evidence.detail?.evidence_source)} · {!attributesFromMonitor && evidence.detail?.independently_verified ? t("接口标注已独立核验；核验范围以保存证据为准。") : t("详情属性未独立验证。")}</p></> : null}
       {evidence.evidence_conflicts.length ? <details className="le-conflicts"><summary>{t("有")}{" "}{evidence.evidence_conflicts.length} {" "}{t("项来源记录不一致，需要核实")}</summary><ul>{evidence.evidence_conflicts.map((item, i) => <li key={i}>{item.field}：{evidenceText(item.selected_value) ?? t("未提供有效值")}（{sourceLabel(item.selected_source)}） / {evidenceText(item.conflicting_value) ?? t("未提供有效值")}（{sourceLabel(item.conflicting_source)}）</li>)}</ul><p>{t("记录冲突并不自动证明哪一方正确。")}</p></details> : null}
     </section>
 
