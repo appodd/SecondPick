@@ -12,6 +12,10 @@ Keep listings, evidence, and research history together on your own machine.
 
 </div>
 
+![SecondPick tour of Research Overview, Shortlist, All Listings, Monitoring Tasks, and Agent Research](docs/images/readme-tour.gif)
+
+> This 20-second tour shows the five workspaces in the Simplified Chinese UI using synthetic listings, sellers, prices, and research. A fresh installation starts with an empty workspace.
+
 ## Two ways to use SecondPick
 
 | Your goal | How to use it |
@@ -192,25 +196,45 @@ Projects support **versioned goals**: describe a change, review an AI draft or e
 
 ## Screenshots
 
-> The screenshots show the actual frontend populated with synthetic projects, listings, cover illustrations, and research findings. The workbench supports both Simplified Chinese and English. A fresh installation starts without demo data.
+> The screenshots show the actual frontend in Simplified Chinese with synthetic projects, listings, cover illustrations, and research findings. You can switch the workbench to English in the top-right corner.
 
 ### Research Overview: the goal, findings, and next step
 
-Start with the current buying recommendation, the listings worth checking first, and the questions to resolve before buying. Recent shortlist changes and a next step appear alongside the recommendation.
+Review the current recommendation, the listings worth checking first, and the questions to resolve before buying. Open the full report, check asking prices, or ask the Agent a follow-up from the overview.
 
 ![Research Overview with two illustrated listings, asking prices, verification questions, and recent changes](docs/images/readme-overview.png)
 
 ### All Listings: images, prices, and judgments
 
-Browse listing covers, compare asking prices, and review requirement matches and research status. Search, filters, saved listings, and image browsing are available in Basic Mode.
+Switch between table and card views. Filter by keyword, requirement match, AI judgment, or research status, and choose which fields appear in the table. Search, filters, saved listings, and image browsing are available in Basic mode.
 
-![Four synthetic listings with cover illustrations, asking prices, requirement matches, and research status](docs/images/readme-products.png)
+![All Listings table with synthetic listings, asking prices, requirement matches, filters, and view controls](docs/images/readme-products.png)
+
+Open the same listing details from Research Overview, Shortlist, or All Listings. The drawer brings together saved photos and asking prices, requirement matches, questions to verify, and additional listing and seller evidence.
+
+![Listing details drawer with a synthetic cover, asking price, requirement matches, and questions to verify](docs/images/readme-listing-detail.png)
+
+The asking-price view groups comparable listings by saved model and attributes. For an individual listing, switch between strict comparisons and broader references. The chart summarizes saved asking prices within the project, and comparability depends on the sample size and known attributes.
+
+![Asking-price view with comparable listing groups, median asking price, price range, and distribution](docs/images/readme-market.png)
 
 ### Shortlist: compare items and verify the details
 
 Compare report candidates with your saved listings. Review the evidence and the questions that still need answers.
 
 ![Shortlist with synthetic listing covers, candidate judgments, and questions to verify](docs/images/readme-shortlist.png)
+
+### Monitoring Tasks
+
+Manage one-time, timed, and ongoing collection. The list shows scheduling and execution status separately. Open a task to see its run history and the latest collection result.
+
+![Monitoring Tasks with synthetic one-time, timed, and ongoing collection states](docs/images/readme-monitors.png)
+
+### Agent Research
+
+Research Activity brings together manual and automatic research, completed results, and task evidence. Review coverage and sample selection, open past reports, or start a limited batch or a study focused on specific listings or questions. Research Settings shows automatic research authorization and pause status.
+
+![Agent Research with synthetic research activity, coverage, report history, and manual research controls](docs/images/readme-research.png)
 
 ### Goal editing: change request → draft → review the differences
 

@@ -15,18 +15,24 @@
 
 截图包含“界面演示 · 全部数据为模拟”标记。商品封面由脚本在本地生成并作为模拟接口的同源素材加载。所有展示都使用独立的模拟数据，包括封面、项目、卖家和证据。
 
-安装 `web` 的开发依赖和 Playwright Chromium 后，可在仓库根目录重新生成：
+安装 `web` 的开发依赖和 Playwright Chromium 后，在仓库根目录构建当前源码到独立目录，再重新生成截图：
 
 ```powershell
+npm --prefix web run build -- --outDir ../data/artifacts/readme-frontend
+$env:SECPICK_README_STATIC_DIR = 'data/artifacts/readme-frontend'
 node devtools/readme_screenshots.mjs
 ```
 
-- `readme-overview.png`：当前目标、带封面的优先候选、待核实事项和重要变化。
-- `readme-products.png`：4 件带模拟封面的商品对比列表。
+直接运行截图脚本时，默认使用仓库随附的前端构建。
+
+- `readme-overview.png` 展示当前目标、优先候选、待核实事项与变化。
+- `readme-products.png` 展示全部商品表格、搜索筛选与视图切换。
+- `readme-listing-detail.png` 展示统一详情抽屉、商品图片、挂牌价、条件匹配与待核实事项。
+- `readme-market.png` 展示项目内可比挂牌分组、挂牌统计与价格分布。
 - `readme-goal-edit.png`：模拟修改意图与尚未保存的目标草案。
 - `readme-shortlist.png`：报告候选、收藏与待核实事项。
 - `readme-monitors.png`：单次、限时与长期监控的模拟状态。
-- `readme-research.png`：模拟研究答复、研究安排与追问入口。
+- `readme-research.png` 展示研究活动、覆盖入口、历史报告与手动研究操作。
 
 ## Logo 与动态导览
 
@@ -34,7 +40,7 @@ node devtools/readme_screenshots.mjs
 
 `readme-tour.gif` 是 20 秒的五工作区界面导览，由实际前端的 5 个模拟数据画面编码而成，按左侧导航顺序播放：研究概览 → 候选清单 → 全部商品 → 监控任务 → Agent 研究。它展示页面导航，不演示真实商品逐渐入库，也不代表实际执行了 AI 研究。画面始终标明模拟数据。
 
-重新生成截图、Logo 及 GIF（需本地 Python 环境安装 Pillow）：
+沿用上面的构建和环境变量，添加 `--tour` 同时生成 GIF。GIF 编码需要本地 Python 环境安装 Pillow。
 
 ```powershell
 node devtools/readme_screenshots.mjs --tour

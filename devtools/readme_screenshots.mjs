@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(path.join(root, 'web/package.json'));
 const { chromium } = require('playwright');
-const staticRoot = path.join(root, 'src/shopping_agent/web/static');
+const staticRoot = path.resolve(root, process.env.SECPICK_README_STATIC_DIR ?? 'src/shopping_agent/web/static');
 const output = path.join(root, 'docs/images');
 fs.mkdirSync(output, { recursive: true });
 const now = '2026-11-01T08:30:00Z';
@@ -74,6 +74,32 @@ const project = {
 };
 const task = {id: 3, title: project.project.title, goal, status: 'active', created_at: now, updated_at: now, listing_count: 4, run_count: 1};
 const tasks = {items: [task], total: 1, truncated: false, page: {has_more: false}};
+project.market = {
+  comparison_version: 2, as_of: now, scope_count: cards.length, references: {},
+  groups: [
+    {key: 'm2-pro', model: 'MacBook Pro 14', label: 'MacBook Pro 14 · M2 Pro', member_ids: [1, 4]},
+    {key: 'm2', model: 'MacBook Pro 13', label: 'MacBook Pro 13 · M2', member_ids: [2]},
+    {key: 'm1-pro', model: 'MacBook Pro 14', label: 'MacBook Pro 14 · M1 Pro', member_ids: [3]},
+  ],
+};
+const listingEvidence = {
+  ...cards[0],
+  current_quote: {valid: true, status: 'valid', amount: '6800', warnings: []},
+  detail: {
+    snapshot_id: 1, run_id: 1, description: '卖家称成色较好，可在上海自提。电池与维修记录待核实。',
+    attributes: {芯片: 'M2 Pro', 内存: '16GB', 存储: '512GB'},
+    attributes_source: 'detail', evidence_source: 'seller_claim', independently_verified: false,
+  },
+  seller_fields: {seller_credit_level: null, seller_registered_days: null, data_source: 'none', field_sources: {}},
+  seller_other_items: [], evidence_conflicts: [], raw_text_excerpt: null,
+  collection_state: {
+    detail_snapshot_count: 1, valid_detail_snapshot_count: 1, blocked_detail_snapshot_count: 0,
+    listing_lifetime_product_image_count: 1, listing_lifetime_downloaded_product_image_count: 1,
+    listing_lifetime_ocr_result_count: 0,
+  },
+};
+const listingImage = '/api/tasks/3/listings/1/images/1/content';
+const listingImageUrl = `${listingImage}?sha256=${'a'.repeat(64)}`;
 const monitorBase = {task_id:3, desired_state:null, keyword:'MacBook Pro M2', max_pages:2, max_items:10,
   interval_seconds:1800, collect_seller_profiles:false, imported:4, updated_at:now, error_code:null, result:{}};
 const monitors = [
@@ -104,6 +130,7 @@ try {
     if (url.origin !== base) {blocked.push(url.origin); return route.abort();}
     const cover = /^\/demo-covers\/([0-3])\.svg$/.exec(url.pathname);
     if (cover) return route.fulfill({contentType: 'image/svg+xml', body: demoCover(Number(cover[1]))});
+    if (url.pathname === listingImage) return route.fulfill({contentType: 'image/svg+xml', body: demoCover(0)});
     if (!url.pathname.startsWith('/api/')) return route.continue();
     const p = url.pathname;
     let value;
@@ -112,10 +139,17 @@ try {
     else if (p === '/api/projects/3/overview') value = project;
     else if (p === '/api/tasks') value = tasks;
     else if (p === '/api/tasks/3') value = {...task, messages: [], runs: [], criteria: [], assessments: [], candidates: []};
+    else if (p === '/api/listings/1/evidence') value = listingEvidence;
+    else if (p === '/api/tasks/3/listings/1/images') value = {listing_id: 1, state: 'local_cached', source_count: 1,
+      images: [{id: 1, url: '/demo-covers/0.svg', display_url: listingImageUrl, state: 'local_available', created_at: now}]};
+    else if (p === '/api/tasks/3/listings/1/checks') value = {items: [], has_more: false, next_before_id: null};
+    else if (p === '/api/projects/3/listings/1/visual-evidence') value = {
+      task_id: 3, listing_id: 1, state: 'idle', images: [], observations: [], execution_enabled: false, approval_allowed: false,
+    };
     else if (p === '/api/projects/3/monitors') value = {items:windows};
     else if (p === '/api/tasks/3/monitors') value = {items:monitors,enabled:true,platform_enabled:true,candidate_pool_count:4};
     else if (/\/monitors\/\d+\/events$/.test(p)) value = {items:[],has_more:false,next_before_id:null};
-    else if (p === '/api/projects/3/investigations') value = {items:[]};
+    else if (p === '/api/projects/3/investigations' || p === '/api/projects/3/investigations/suggestions') value = {items:[]};
     else if (p === '/api/settings') value = {setup_completed: true, default_city: '上海', platforms: ['xianyu'], allow_ocr: true, preferred_view: 'research'};
     else if (p.includes('setup')) value = {setup_completed:true, environment: [{name:'database', ok:true, detail:'模拟环境检查'}], codex: {cli_available:true, auth_available:true, process_running:false, detail:'模拟状态'}, xianyu:{profile_present:true,auth_status:'verified'}, can_browse_existing_data:true, can_start_research:true};
     else if (p === '/api/health') value = {status:'ok'};
@@ -137,14 +171,30 @@ try {
     });
     await page.evaluate(() => document.fonts.ready);
   };
+  const workspaceHeadings = {
+    overview: '研究概览', shortlist: '候选清单', products: '全部商品',
+    monitors: '运行与执行记录', research: '研究活动',
+  };
+  async function openWorkspace(view) {
+    await page.goto(`${base}/projects/3?view=${view}`);
+    await page.getByRole('heading', {name: workspaceHeadings[view], exact: true}).waitFor();
+    if (view === 'monitors') {
+      await page.getByRole('button', {name: windows[0].name, exact: true}).waitFor();
+    }
+    if (view === 'research') {
+      await page.getByText('任务详情与证据', {exact: true}).click();
+      await page.getByRole('button', {name: '追问这次研究', exact: true}).waitFor();
+    }
+    if (['overview', 'shortlist', 'products'].includes(view)) {
+      await page.waitForFunction(count => {
+        const covers = Array.from(document.images).filter(image => new URL(image.src).pathname.startsWith('/demo-covers/'));
+        return covers.length === count && covers.every(image => image.complete && image.naturalWidth > 0);
+      }, view === 'products' ? cards.length : 2);
+    }
+    await stamp();
+  }
   await page.setViewportSize({width:1440,height:940});
-  await page.goto(`${base}/projects/3?view=overview`);
-  await page.locator('.sp-overview').waitFor();
-  await page.waitForFunction(() => {
-    const covers = Array.from(document.querySelectorAll('.sp-overview-picks img'));
-    return covers.length === 2 && covers.every(image => image.complete && image.naturalWidth > 0);
-  });
-  await stamp();
+  await openWorkspace('overview');
   const logo = await page.locator('.sp-brand > span svg').first().evaluate(node => {
     const clone=node.cloneNode(true);clone.setAttribute('x','16');clone.setAttribute('y','16');clone.setAttribute('width','40');clone.setAttribute('height','40');clone.setAttribute('stroke','white');
     return `<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72" viewBox="0 0 72 72"><rect width="72" height="72" rx="17" fill="#3b55ff"/>${clone.outerHTML}</svg>`;
@@ -152,18 +202,22 @@ try {
   fs.writeFileSync(path.join(output,'readme-logo.svg'),logo);
   await page.screenshot({path: path.join(output, 'readme-overview.png'), animations:'disabled'});
   await page.setViewportSize({width:1440,height:1020});
-  await page.goto(`${base}/projects/3?view=products`);
-  await page.getByRole('heading', {name:'全部商品', exact:true}).waitFor(); await stamp();
-  await page.waitForFunction(() => {
-    const covers = Array.from(document.images).filter(image => new URL(image.src).pathname.startsWith('/demo-covers/'));
-    return covers.length === 4 && covers.every(image => image.complete && image.naturalWidth > 0);
-  });
+  await openWorkspace('products');
   await page.screenshot({path:path.join(output, 'readme-products.png'), animations:'disabled'});
-  for(const [view,name,height] of [['shortlist','shortlist',1120],['monitors','monitors',1250],['research','research',1080]]){
+  await page.getByRole('button', {name: '查看商品 #1 详情'}).click();
+  const listing = page.getByRole('dialog', {name: '商品详情', exact: true});
+  await listing.getByRole('heading', {name: cards[0].title, exact: true}).waitFor();
+  await listing.getByRole('heading', {name: '待核实事项', exact: true}).waitFor();
+  await listing.locator('img').first().evaluate(image => image.decode());
+  await page.screenshot({path:path.join(output, 'readme-listing-detail.png'), animations:'disabled'});
+  await page.goto(`${base}/projects/3?view=products&display=market`);
+  await page.getByRole('heading', {name: '挂牌价格分布'}).waitFor();
+  await stamp();
+  await page.screenshot({path:path.join(output, 'readme-market.png'), animations:'disabled'});
+  for(const [view,height] of [['shortlist',1120],['monitors',1250],['research',920]]){
     await page.setViewportSize({width:1440,height});
-    await page.goto(`${base}/projects/3?view=${view}`);
-    await page.getByRole('heading',{name:{shortlist:'候选清单',monitors:'监控任务',research:'Agent 研究'}[view],exact:true}).waitFor();
-    await stamp();await page.screenshot({path:path.join(output,`readme-${name}.png`),animations:'disabled'});
+    await openWorkspace(view);
+    await page.screenshot({path:path.join(output,`readme-${view}.png`),animations:'disabled'});
   }
   await page.setViewportSize({width:1440,height:1250});
   await page.goto(`${base}/projects/3?view=overview&editGoal=1`);
@@ -176,18 +230,16 @@ try {
   await page.screenshot({path:path.join(output,'readme-goal-edit.png'), animations:'disabled'});
   if(process.argv.includes('--tour')){
     const directory=path.join(root,'data/artifacts/readme-tour-20261102');fs.mkdirSync(directory,{recursive:true});
-    const frames=[];await page.setViewportSize({width:1280,height:900});
+    const frames=[];await page.setViewportSize({width:1280,height:1060});
     for(const [index,view] of ['overview','shortlist','products','monitors','research'].entries()){
-      await page.goto(`${base}/projects/3?view=${view}`);
-      await page.locator('.sp-shell').waitFor();
-      await page.getByRole('heading',{name:{products:'全部商品',monitors:'监控任务',research:'Agent 研究',shortlist:'候选清单',overview:'研究概览'}[view],exact:true}).waitFor();
-      await stamp();const filename=path.join(directory,`frame-${index}.png`);await page.screenshot({path:filename,animations:'disabled'});frames.push(filename);
+      await openWorkspace(view);
+      const filename=path.join(directory,`frame-${index}.png`);await page.screenshot({path:filename,animations:'disabled'});frames.push(filename);
     }
     const executable=path.join(root,'.venv',process.platform==='win32'?'Scripts/python.exe':'bin/python');
     const encoder='import json,sys\nfrom PIL import Image\nframes=[]\nfor path in json.loads(sys.argv[1]):\n with Image.open(path) as frame: frames.append(frame.convert("P",palette=Image.Palette.ADAPTIVE,colors=128))\nframes[0].save(sys.argv[2],save_all=True,append_images=frames[1:],duration=4000,loop=0,optimize=True)';
     const encoded=spawnSync(fs.existsSync(executable)?executable:'python',['-c',encoder,JSON.stringify(frames),path.join(output,'readme-tour.gif')],{windowsHide:true,encoding:'utf8'});
     if(encoded.status!==0)throw Error(`GIF encoding failed: ${encoded.stderr}`);
   }
-  if(errors.length || blocked.length) throw new Error(JSON.stringify({errors,blocked}));
-  console.log(JSON.stringify({screenshots:6,tour:process.argv.includes('--tour'),externalRequests:0,backendRequests:0,errors,unexpected:[...unexpected]}));
+  if(errors.length || blocked.length || unexpected.size) throw new Error(JSON.stringify({errors,blocked,unexpected:[...unexpected]}));
+  console.log(JSON.stringify({screenshots:8,tour:process.argv.includes('--tour'),externalRequests:0,backendRequests:0,errors,unexpected:[...unexpected]}));
 } finally {await browser?.close(); await new Promise(resolve => server.close(resolve));}
